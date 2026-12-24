@@ -44,6 +44,7 @@
 #include "rewriter/calculator_rewriter.h"
 #include "rewriter/collocation_rewriter.h"
 #include "rewriter/command_rewriter.h"
+#include "rewriter/compound_history_rewriter.h"
 #include "rewriter/correction_rewriter.h"
 #include "rewriter/date_rewriter.h"
 #include "rewriter/dice_rewriter.h"
@@ -159,6 +160,9 @@ Rewriter::Rewriter(const engine::Modules& modules) {
   AddRewriter(make_unique_from_tuples<CorrectionRewriter>(
       modules, data_manager.GetReadingCorrectionData()));
   AddRewriter(std::make_unique<T13nPromotionRewriter>());
+  if (absl::GetFlag(FLAGS_use_history_rewriter)) {
+    AddRewriter(std::make_unique<experimental::CompoundHistoryRewriter>());
+  }
   AddRewriter(make_unique_from_tuples<EnvironmentalFilterRewriter>(
       data_manager.GetEmojiRewriterData()));
   AddRewriter(std::make_unique<RemoveRedundantCandidateRewriter>());

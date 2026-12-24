@@ -1538,6 +1538,7 @@ mozc_cc_library(
         ":calculator_rewriter",
         ":collocation_rewriter",
         ":command_rewriter",
+        ":compound_history_rewriter",
         ":correction_rewriter",
         ":date_rewriter",
         ":dice_rewriter",
@@ -1783,4 +1784,33 @@ mozc_cc_test(
     size = "small",
     srcs = ["compound_history_test.cc"],
     deps = [":compound_history"],
+)
+
+mozc_cc_library(
+    name = "compound_history_rewriter",
+    hdrs = ["compound_history_rewriter.h"],
+    deps = [
+        ":compound_history",
+        ":rewriter_interface",
+        "//base/strings:unicode",
+        "//converter:attribute",
+        "//converter:segments",
+        "//protocol:commands_cc_proto",
+        "//protocol:config_cc_proto",
+        "//request:conversion_request",
+    ],
+)
+
+mozc_cc_test(
+    name = "compound_history_rewriter_test",
+    size = "small",
+    srcs = ["compound_history_rewriter_test.cc"],
+    deps = [
+        ":compound_history_rewriter",
+        "//converter:segments",
+        "//protocol:commands_cc_proto",
+        "//protocol:config_cc_proto",
+        "//request:conversion_request",
+        "//testing:gunit_main",
+    ],
 )
