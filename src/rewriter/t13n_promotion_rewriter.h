@@ -47,6 +47,10 @@ class T13nPromotionRewriter : public RewriterInterface {
   ~T13nPromotionRewriter() override;
 
   int capability(const ConversionRequest& request) const override {
+    if (!request.request().mixed_conversion() &&
+        request.config().custom_desktop_katakana_promotion()) {
+      return ALL;
+    }
     return MixedConversionCapability(request, NOT_AVAILABLE);
   }
   bool Rewrite(const ConversionRequest& request,

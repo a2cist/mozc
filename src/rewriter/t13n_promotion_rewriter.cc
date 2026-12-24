@@ -31,11 +31,13 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
 
 #include "absl/container/flat_hash_set.h"
 #include "absl/strings/string_view.h"
 #include "base/util.h"
 #include "composer/composer.h"
+#include "converter/attribute.h"
 #include "converter/candidate.h"
 #include "converter/segments.h"
 #include "protocol/commands.pb.h"
@@ -160,6 +162,61 @@ bool MaybePromoteKatakana(const ConversionRequest& request, Segment* segment) {
                                               segment);
 }
 
+// Conservative desktop heuristic: keep the top literal candidate and offer
+// full-width katakana next to it only when there is little evidence of a
+// known word. This is not a dictionary membership test.
+bool MaybePromoteDesktopKatakana(const ConversionRequest& request,
+                                 Segment* segment) {
+  if (!request.config().custom_desktop_katakana_promotion() ||
+      IsLatinInputMode(request) || segment->candidates_size() == 0 ||
+      segment->meta_candidates_size() <= transliteration::FULL_KATAKANA) {
+    return false;
+  }
+  const auto key = segment->key();
+  if (Util::CharsLen(key) < 4 || !Util::IsScriptType(key, Util::HIRAGANA)) {
+    return false;
+  }
+  const converter::Candidate& katakana =
+      segment->meta_candidate(transliteration::FULL_KATAKANA);
+  if (katakana.key != key || katakana.value.empty() ||
+      !Util::IsScriptType(katakana.value, Util::KATAKANA)) {
+    return false;
+  }
+  constexpr uint32_t kProtected =
+      converter::Attribute::USER_HISTORY_PREDICTION |
+      converter::Attribute::USER_SEGMENT_HISTORY_REWRITER |
+      converter::Attribute::RERANKED | converter::Attribute::USER_DICTIONARY |
+      converter::Attribute::NO_MODIFICATION;
+  const auto& first = segment->candidate(0);
+  if (first.key != key || first.value != key ||
+      first.effective_converted_segment_count() != 1) {
+    return false;
+  }
+  for (size_t i = 0; i < segment->candidates_size(); ++i) {
+    const auto& candidate = segment->candidate(i);
+    if (candidate.attributes & kProtected) {
+      return false;
+    }
+    if (i < 3 && candidate.value != key && candidate.value != katakana.value) {
+      return false;
+    }
+  }
+  for (size_t i = 0; i < segment->candidates_size(); ++i) {
+    const auto& candidate = segment->candidate(i);
+    if (candidate.value != katakana.value) {
+      continue;
+    }
+    if (i <= 1 || candidate.key != key ||
+        candidate.effective_converted_segment_count() != 1) {
+      return false;
+    }
+    segment->move_candidate(i, 1);
+    return true;
+  }
+  *segment->insert_candidate(1) = katakana;
+  return true;
+}
+
 bool MaybePromoteT13n(const ConversionRequest& request, Segment* segment) {
   if (IsLatinInputMode(request) || Util::IsAscii(segment->key())) {
     return MaybeInsertLatinT13n(segment);
@@ -175,6 +232,12 @@ T13nPromotionRewriter::~T13nPromotionRewriter() = default;
 
 bool T13nPromotionRewriter::Rewrite(const ConversionRequest& request,
                                     Segments* segments) const {
+  if (!request.request().mixed_conversion()) {
+    // Never promote fragments of a multi-segment sentence or empty queries.
+    return segments->conversion_segments_size() == 1 &&
+           MaybePromoteDesktopKatakana(
+               request, segments->mutable_conversion_segment(0));
+  }
   bool modified = false;
   for (Segment& segment : segments->conversion_segments()) {
     modified |= MaybePromoteT13n(request, &segment);

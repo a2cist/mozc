@@ -375,4 +375,8 @@ message Config {
   reserved "hangul_config";
   reserved 999;
   reserved "chewing_config";
+
+  // Experimental desktop fallback for likely unknown katakana words.
+  // Disabled by default until conversion quality has been evaluated.
+  optional bool custom_desktop_katakana_promotion = 500 [default = false];
 }

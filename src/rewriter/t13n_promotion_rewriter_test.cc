@@ -35,11 +35,13 @@
 
 #include "absl/strings/string_view.h"
 #include "composer/composer.h"
+#include "converter/attribute.h"
 #include "converter/candidate.h"
 #include "converter/segments.h"
 #include "data_manager/testing/test_data_manager.h"
 #include "dictionary/pos_matcher.h"
 #include "protocol/commands.pb.h"
+#include "protocol/config.pb.h"
 #include "request/conversion_request.h"
 #include "request/request_test_util.h"
 #include "rewriter/rewriter_interface.h"
@@ -97,6 +99,97 @@ class T13nPromotionRewriterTest : public testing::TestWithTempUserProfile {
  private:
   const testing::TestDataManager test_data_manager_;
 };
+
+// A synthetic unknown word, with explicitly supplied transliteration
+// metadata, isolates the desktop ranking policy from dictionary changes.
+Segment* MakeDesktopUnknownSegment(Segments* segments) {
+  Segment* segment = segments->push_back_segment();
+  segment->set_key("ぐらんぜる");
+  AddCandidateWithValue("ぐらんぜる", segment);
+  auto* meta = segment->mutable_meta_candidates();
+  meta->resize(transliteration::NUM_T13N_TYPES);
+  auto& katakana = meta->at(transliteration::FULL_KATAKANA);
+  katakana.key = segment->key();
+  katakana.content_key = katakana.key;
+  katakana.value = "グランゼル";
+  katakana.content_value = katakana.value;
+  return segment;
+}
+
+ConversionRequest CreateDesktopPromotionRequest() {
+  config::Config config;
+  config.set_custom_desktop_katakana_promotion(true);
+  composer::Composer composer;
+  composer.SetInputMode(transliteration::HIRAGANA);
+  composer.SetPreeditTextForTestOnly("ぐらんぜる");
+  return ConversionRequestBuilder()
+      .SetComposer(composer)
+      .SetConfig(config)
+      .Build();
+}
+
+TEST_F(T13nPromotionRewriterTest, DesktopPromotionOptIn) {
+  const T13nPromotionRewriter rewriter;
+  Segments segments;
+  Segment* segment = MakeDesktopUnknownSegment(&segments);
+  const ConversionRequest disabled;
+  EXPECT_EQ(rewriter.capability(disabled), RewriterInterface::NOT_AVAILABLE);
+  EXPECT_FALSE(rewriter.Rewrite(disabled, &segments));
+  const ConversionRequest enabled = CreateDesktopPromotionRequest();
+  EXPECT_EQ(rewriter.capability(enabled), RewriterInterface::ALL);
+  EXPECT_TRUE(rewriter.Rewrite(enabled, &segments));
+  EXPECT_EQ(segment->candidate(0).value, "ぐらんぜる");
+  EXPECT_EQ(GetCandidateIndexByValue("グランゼル", *segment), 1);
+  EXPECT_FALSE(rewriter.Rewrite(enabled, &segments));
+  EXPECT_EQ(segment->candidates_size(), 2);
+}
+
+TEST_F(T13nPromotionRewriterTest, DesktopPromotionPreservesKnownCandidate) {
+  const T13nPromotionRewriter rewriter;
+  Segments segments;
+  Segment* segment = MakeDesktopUnknownSegment(&segments);
+  AddCandidateWithValue("具覧", segment);
+  const ConversionRequest enabled = CreateDesktopPromotionRequest();
+  EXPECT_FALSE(rewriter.Rewrite(enabled, &segments));
+  EXPECT_EQ(GetCandidateIndexByValue("グランゼル", *segment), -1);
+}
+
+TEST_F(T13nPromotionRewriterTest, DesktopPromotionPreservesHistory) {
+  const T13nPromotionRewriter rewriter;
+  Segments segments;
+  Segment* segment = MakeDesktopUnknownSegment(&segments);
+  segment->mutable_candidate(0)->attributes =
+      converter::Attribute::USER_HISTORY_PREDICTION;
+  const ConversionRequest enabled = CreateDesktopPromotionRequest();
+  EXPECT_FALSE(rewriter.Rewrite(enabled, &segments));
+  EXPECT_EQ(segment->candidates_size(), 1);
+}
+
+TEST_F(T13nPromotionRewriterTest, DesktopPromotionSkipsMultipleSegments) {
+  const T13nPromotionRewriter rewriter;
+  Segments segments;
+  MakeDesktopUnknownSegment(&segments);
+  MakeDesktopUnknownSegment(&segments);
+  const ConversionRequest enabled = CreateDesktopPromotionRequest();
+  EXPECT_FALSE(rewriter.Rewrite(enabled, &segments));
+  EXPECT_EQ(segments.conversion_segment(0).candidates_size(), 1);
+}
+
+TEST_F(T13nPromotionRewriterTest, DesktopPromotionMovesExistingCandidate) {
+  const T13nPromotionRewriter rewriter;
+  Segments segments;
+  Segment* segment = MakeDesktopUnknownSegment(&segments);
+  // Literal candidate variants in the first three slots are permitted.
+  AddCandidateWithValue("ぐらんぜる", segment);
+  AddCandidateWithValue("ぐらんぜる", segment);
+  AddCandidateWithValue("グランゼル", segment);
+  segment->mutable_candidate(3)->lid = 42;
+  const ConversionRequest enabled = CreateDesktopPromotionRequest();
+  EXPECT_TRUE(rewriter.Rewrite(enabled, &segments));
+  EXPECT_EQ(GetCandidateIndexByValue("グランゼル", *segment), 1);
+  EXPECT_EQ(segment->candidate(1).lid, 42);
+  EXPECT_EQ(segment->candidates_size(), 4);
+}
 
 TEST_F(T13nPromotionRewriterTest, Capability) {
   T13nPromotionRewriter rewriter;
