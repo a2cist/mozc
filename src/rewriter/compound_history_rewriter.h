@@ -57,6 +57,9 @@ class CompoundHistoryRewriter final : public RewriterInterface {
 
   bool Rewrite(const ConversionRequest& request,
                Segments* segments) const override {
+    if (segments->conversion_segments_size() == 1 && Allowed(request)) {
+      return PromoteAlternate(segments->mutable_conversion_segment(0));
+    }
     const auto key = Extract(request, *segments, Segment::FREE);
     if (!key) return false;
     const auto values = [&] {
@@ -134,15 +137,50 @@ class CompoundHistoryRewriter final : public RewriterInterface {
                              A::TYPING_CORRECTION));
   }
 
+  static bool Allowed(const ConversionRequest& request) {
+    return request.config().custom_compound_history() &&
+           request.request_type() == ConversionRequest::CONVERSION &&
+           !request.request().mixed_conversion() && !request.incognito_mode() &&
+           request.context().input_field_type() == commands::Context::NORMAL &&
+           request.effective_history_learning_level() != config::Config::NO_HISTORY &&
+           request.config().use_history_suggest();
+  }
+
+  bool PromoteAlternate(Segment* segment) const {
+    using A = converter::Attribute;
+    if (segment->segment_type() != Segment::FREE ||
+        segment->candidates_size() < 3 || segment->key().size() > 48 ||
+        segment->candidate(0).value.size() > 54) return false;
+    const auto& top = segment->candidate(0);
+    if (!Eligible(top, *segment) ||
+        (top.attributes & A::USER_DICTIONARY)) return false;
+    const auto reading = strings::Utf8ToUtf32(segment->key());
+    const auto value = strings::Utf8ToUtf32(top.value);
+    std::u32string other;
+    {
+      std::lock_guard<std::mutex> guard(mu_);
+      if (!LoadLocked()) return false;
+      other = history_.Alternate(reading, value, CompoundHistory::Mode::kReadOnly);
+    }
+    if (other.empty()) return false;
+    const auto target = strings::Utf32ToUtf8(other);
+    for (size_t i = 1; i < segment->candidates_size(); ++i) {
+      const auto& c = segment->candidate(i);
+      if (!Eligible(c, *segment) ||
+          (c.attributes & (A::USER_DICTIONARY | A::USER_HISTORY_PREDICTION |
+                           A::RERANKED))) return false;
+      if (c.value != target) continue;
+      if (i == 1) return false;
+      segment->move_candidate(static_cast<int>(i), 1);
+      return true;
+    }
+    return false;
+  }
+
   static std::optional<CompoundHistory::Boundary> Extract(
       const ConversionRequest& request, const Segments& segments,
       Segment::SegmentType type) {
-    if (!request.config().custom_compound_history() ||
-        request.request_type() != ConversionRequest::CONVERSION ||
-        request.request().mixed_conversion() || request.incognito_mode() ||
-        request.context().input_field_type() != commands::Context::NORMAL ||
-        request.effective_history_learning_level() == config::Config::NO_HISTORY ||
-        !request.config().use_history_suggest() ||
+    if (!Allowed(request) ||
         segments.conversion_segments_size() != 2) return std::nullopt;
     const auto& a = segments.conversion_segment(0);
     const auto& b = segments.conversion_segment(1);

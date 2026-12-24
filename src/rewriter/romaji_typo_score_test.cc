@@ -1,7 +1,10 @@
 #include "rewriter/romaji_typo_score.h"
 #include "rewriter/romaji_edits.h"
 
+#include <algorithm>
 #include <iostream>
+#include <set>
+#include <string>
 #include <string_view>
 
 int main() {
@@ -57,6 +60,39 @@ int main() {
       RomajiEdits("ssssssssssssssssssssssss", true).size() > 128) {
     ++errors;
   }
+  // Single-error recall at the spelling stage. Freeze the case counts so
+  // accidentally dropping keyboard neighbors cannot silently shrink the test.
+  int counts[3] = {};
+  for (const std::string base : {"uchimachigai", "utimatigai", "jiyuuka",
+                                 "katakana", "shinkansen", "mahoujin"}) {
+    std::set<std::string> variants[3];
+    for (size_t i = 0; i < base.size(); ++i) {
+      if (i > 0 && base[i] != base[i - 1]) {
+        auto raw = base;
+        std::swap(raw[i], raw[i - 1]);
+        variants[0].insert(raw);
+      }
+      for (char c = 'a'; c <= 'z'; ++c) {
+        if (!mozc::experimental::Adjacent(base[i], c)) continue;
+        auto raw = base;
+        raw[i] = c;
+        variants[1].insert(raw);
+      }
+      auto raw = base;
+      raw.insert(i, 1, base[i]);
+      variants[2].insert(raw);
+    }
+    for (int kind = 0; kind < 3; ++kind) {
+      for (const auto& raw : variants[kind]) {
+        ++counts[kind];
+        if (!contains(raw, base, true) || TypoScore(raw, base) >= kReject) {
+          std::cerr << "Missed " << raw << " -> " << base << '\n';
+          ++errors;
+        }
+      }
+    }
+  }
+  if (counts[0] != 48 || counts[1] != 241 || counts[2] != 54) ++errors;
   std::cout << "Score and edit generator failures: " << errors << '\n';
   return errors != 0;
 }

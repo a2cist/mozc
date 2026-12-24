@@ -4,6 +4,7 @@
 
 #include "base/config_file_stream.h"
 #include "testing/mozctest.h"
+#include "converter/attribute.h"
 #include "converter/segments.h"
 #include "protocol/commands.pb.h"
 #include "protocol/config.pb.h"
@@ -106,6 +107,43 @@ TEST(CompoundHistoryRewriterTest, ConfirmBothThenOfferWholePair) {
   rewriter.Finish(request, kana);
   rewriter.Clear();
   EXPECT_FALSE(rewriter.Rewrite(request, &fresh));
+}
+
+TEST(CompoundHistoryRewriterTest, JoinedReadingPreservesTopAndMetadata) {
+  CompoundHistoryRewriter rewriter;
+  const auto request = RequestForTest(true);
+  Segments kanji, kana, query;
+  Fill(&kanji, 1, false);
+  Fill(&kana, 2, true);
+  auto* segment = query.push_back_segment();
+  segment->set_key("じゆうか");
+  for (const char* value : {"自由化", "事由か", "自由か"}) {
+    auto* c = segment->add_candidate();
+    c->key = "じゆうか";
+    c->value = value;
+  }
+  segment->mutable_candidate(2)->rid = 123;
+  rewriter.Finish(request, kanji);
+  EXPECT_FALSE(rewriter.Rewrite(request, &query));
+  rewriter.Finish(request, kana);
+  EXPECT_FALSE(rewriter.Rewrite(RequestForTest(false), &query));
+  EXPECT_FALSE(rewriter.Rewrite(RequestForTest(true, true), &query));
+  segment->set_segment_type(Segment::FIXED_BOUNDARY);
+  EXPECT_FALSE(rewriter.Rewrite(request, &query));
+  segment->set_segment_type(Segment::FREE);
+  segment->mutable_candidate(1)->attributes = converter::Attribute::USER_DICTIONARY;
+  EXPECT_FALSE(rewriter.Rewrite(request, &query));
+  segment->mutable_candidate(1)->attributes = 0;
+  ASSERT_TRUE(rewriter.Rewrite(request, &query));
+  EXPECT_FALSE(rewriter.Rewrite(request, &query));
+  ASSERT_EQ(segment->candidates_size(), 3);
+  EXPECT_EQ(segment->candidate(0).value, "自由化");
+  EXPECT_EQ(segment->candidate(1).value, "自由か");
+  EXPECT_EQ(segment->candidate(1).rid, 123);
+  EXPECT_EQ(segment->candidate(2).value, "事由か");
+  segment->mutable_candidate(1)->value = "自由科";
+  EXPECT_FALSE(rewriter.Rewrite(request, &query));
+  EXPECT_EQ(segment->candidates_size(), 3);
 }
 
 TEST(CompoundHistoryRewriterTest, MissingEndingLeavesCandidatesUntouched) {

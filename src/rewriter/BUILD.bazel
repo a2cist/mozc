@@ -1814,6 +1814,7 @@ mozc_cc_test(
     deps = [
         ":compound_history_rewriter",
         "//base:config_file_stream",
+        "//converter:attribute",
         "//converter:segments",
         "//protocol:commands_cc_proto",
         "//protocol:config_cc_proto",

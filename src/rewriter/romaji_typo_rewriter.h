@@ -60,6 +60,21 @@ class RomajiTypoRewriter final : public RewriterInterface {
     const auto raw = request.composer().GetRawString();
     const auto edits = RomajiEdits(raw, mixed);
     if (edits.empty()) return false;
+    // A literal first choice can also be a correct dictionary word.
+    // Keep its candidates intact even if a nearby spelling is cheaper.
+    if (!mixed) {
+      bool exact = false;
+      dictionary::InlineCallback original;
+      original.OnToken([&](auto, auto, dictionary::Token token) {
+        using Callback = dictionary::DictionaryInterface::Callback;
+        if (token.key != full_key || token.value.empty())
+          return Callback::TRAVERSE_CONTINUE;
+        exact = true;
+        return Callback::TRAVERSE_DONE;
+      });
+      dict_.LookupExact(full_key, request.options(), &original);
+      if (exact) return false;
+    }
     dictionary::Token best;
     int best_edit = kReject;
     for (const auto& edit : edits) {

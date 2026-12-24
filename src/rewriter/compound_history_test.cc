@@ -33,6 +33,22 @@ int main() {
   for (int i = 0; i < 100; ++i) h.Commit(key, U"化", 7 + i, learn, true);
   check(h.Lookup(key, read) ==
             std::vector<std::u32string>{U"自由化", U"自由か"}, "frequency");
+  check(h.Alternate(U"じゆうか", U"自由化", read) == U"自由か", "joined");
+  check(h.Alternate(U"じゆうか", U"自由か", read) == U"自由化", "reverse");
+  check(h.Alternate(U"じゆうか", U"自由化", off).empty(), "disabled");
+  check(h.Alternate(U"じゆうか", U"事由化", read).empty(), "another stem");
+  check(h.Alternate(U"じゆうか", U"自由科", read).empty(), "third variant");
+  check(h.Alternate(U"じゆうが", U"自由化", read).empty(), "other reading");
+  History ambiguous;
+  ambiguous.Commit(key, U"化", 1, learn, true);
+  check(ambiguous.Alternate(U"じゆうか", U"自由化", read).empty(), "one only");
+  ambiguous.Commit(key, U"か", 2, learn, true);
+  const History::Boundary split{U"じゆ", U"自由", U"うか"};
+  ambiguous.Commit(split, U"化", 3, learn, true);
+  ambiguous.Commit(split, U"うか", 4, learn, true);
+  check(ambiguous.Alternate(U"じゆうか", U"自由化", read).empty(), "ambiguous");
+  check(ambiguous.Revert(4) &&
+        ambiguous.Alternate(U"じゆうか", U"自由化", read) == U"自由か", "undo");
   check(h.Lookup(key, off).empty(), "private lookup");
   check(h.Lookup({U"じゆ", U"自由", U"うか"}, read).empty(), "boundary");
   check(h.Lookup({U"じゆう", U"事由", U"か"}, read).empty(), "homophone");
@@ -62,6 +78,8 @@ int main() {
   History restarted;
   check(restarted.Restore(bytes), "load");
   check(restarted.Lookup(third, read) == h.Lookup(third, read), "restart");
+  check(restarted.Alternate(U"せいさくし", U"制作し", read) == U"制作誌",
+        "alternate after reload");
   check(!restarted.Revert(118), "no undo across sessions");
   for (std::size_t n = 0; n < bytes.size(); ++n)
     check(!restarted.Restore(bytes.substr(0, n)), "truncation");

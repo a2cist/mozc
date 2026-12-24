@@ -69,6 +69,34 @@ class CompoundHistory {
     return {key.stem + it->second[0].text, key.stem + it->second[1].text};
   }
 
+  // The converter may join previously observed segments. Probe only exact
+  // stored boundaries (at most 2 * 15 lookups), without learning a new split.
+  std::u32string Alternate(const std::u32string& reading,
+                           const std::u32string& top, Mode mode) const {
+    if (mode == Mode::kDisabled || groups_.empty() || reading.size() < 2 ||
+        reading.size() > 16 || top.size() < 3 || top.size() > 18 ||
+        !Reading(reading)) return {};
+    std::u32string answer;
+    for (std::size_t n = 1; n <= 2 && n + 2 <= top.size(); ++n) {
+      const auto stem = top.substr(0, top.size() - n);
+      if (!Kanji(stem)) continue;
+      const auto suffix = top.substr(stem.size());
+      for (std::size_t i = 1; i < reading.size(); ++i) {
+        const auto it = groups_.find({reading.substr(0, i), stem,
+                                      reading.substr(i)});
+        if (it == groups_.end() || it->second.size() != 2) continue;
+        const auto& pair = it->second;
+        for (int j = 0; j < 2; ++j) {
+          if (pair[j].text != suffix) continue;
+          const auto other = stem + pair[1 - j].text;
+          if (!answer.empty() && answer != other) return {};
+          answer = other;
+        }
+      }
+    }
+    return answer;
+  }
+
   bool Revert(std::uint64_t id) {
     if (!undo_ || undo_->id != id) return false;
     if (undo_->previous.empty()) {

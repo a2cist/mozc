@@ -15,13 +15,46 @@ namespace mozc::experimental {
 namespace {
 class TestDictionary final : public dictionary::DictionaryInterface {
  public:
+  bool recognize_original = false;
   using dictionary::DictionaryInterface::LookupExact;
   void LookupExact(absl::string_view key, Callback* cb) const override {
+    if (recognize_original && key == "うちまちがお") {
+      cb->OnToken(key, key, dictionary::Token(key, key));
+    }
     if (key == "うちまちがい") {
       cb->OnToken(key, key, dictionary::Token(key, "打ち間違い"));
     }
   }
 };
+
+TEST(RomajiTypoRewriterTest, PreserveKnownLiteralBeforeLookingForEdits) {
+  TestDictionary dict;
+  RomajiTypoRewriter rewriter(dict);
+  composer::Composer composer;
+  for (char c : std::string("uchimachigao"))
+    composer.InsertCharacter(std::string(1, c));
+  config::Config config;
+  config.set_custom_romaji_typos(true);
+  const auto request = ConversionRequestBuilder()
+                           .SetComposer(composer)
+                           .SetConfig(config)
+                           .SetRequestType(ConversionRequest::CONVERSION)
+                           .Build();
+  ASSERT_EQ(request.key(), "うちまちがお");
+  Segments segments;
+  auto* segment = segments.push_back_segment();
+  segment->set_key(request.key());
+  auto* literal = segment->add_candidate();
+  literal->key = std::string(request.key());
+  literal->value = literal->key;
+  dict.recognize_original = true;
+  EXPECT_FALSE(rewriter.Rewrite(request, &segments));
+  ASSERT_EQ(segment->candidates_size(), 1);
+  dict.recognize_original = false;
+  ASSERT_TRUE(rewriter.Rewrite(request, &segments));
+  EXPECT_EQ(segment->candidate(0).value, "うちまちがお");
+  EXPECT_EQ(segment->candidate(1).value, "打ち間違い");
+}
 
 TEST(RomajiTypoRewriterTest, ExplicitConversionOnly) {
   TestDictionary dict;
