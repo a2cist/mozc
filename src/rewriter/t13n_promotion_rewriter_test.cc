@@ -128,6 +128,34 @@ ConversionRequest CreateDesktopPromotionRequest() {
       .Build();
 }
 
+TEST_F(T13nPromotionRewriterTest, DesktopUsesGeneratedTransliteration) {
+  const T13nPromotionRewriter rewriter;
+  const ConversionRequest base = CreateDesktopPromotionRequest();
+  for (const auto type : {ConversionRequest::CONVERSION,
+                          ConversionRequest::PREDICTION,
+                          ConversionRequest::SUGGESTION}) {
+    SCOPED_TRACE(static_cast<int>(type));
+    const ConversionRequest request = ConversionRequestBuilder()
+                                          .SetConversionRequest(base)
+                                          .SetRequestType(type)
+                                          .Build();
+    Segments segments;
+    Segment* segment = segments.push_back_segment();
+    segment->set_key("ぐらんぜる");
+    AddCandidateWithValue("ぐらんぜる", segment);
+    ASSERT_TRUE(t13n_rewriter_->Rewrite(request, &segments));
+    ASSERT_GT(segment->meta_candidates_size(), transliteration::FULL_KATAKANA);
+    EXPECT_EQ(segment->meta_candidate(transliteration::FULL_KATAKANA).value,
+              "グランゼル");
+    ASSERT_TRUE(rewriter.Rewrite(request, &segments));
+    ASSERT_EQ(segment->candidates_size(), 2);
+    EXPECT_EQ(segment->candidate(0).value, "ぐらんぜる");
+    EXPECT_EQ(segment->candidate(1).value, "グランゼル");
+    EXPECT_EQ(segment->candidate(1).key, "ぐらんぜる");
+    EXPECT_FALSE(rewriter.Rewrite(request, &segments));
+  }
+}
+
 TEST_F(T13nPromotionRewriterTest, DesktopPromotionOptIn) {
   const T13nPromotionRewriter rewriter;
   Segments segments;
