@@ -72,11 +72,13 @@ class CompoundHistory {
   // The converter may join previously observed segments. Probe only exact
   // stored boundaries (at most 2 * 15 lookups), without learning a new split.
   std::u32string Alternate(const std::u32string& reading,
-                           const std::u32string& top, Mode mode) const {
+                           const std::u32string& top, Mode mode,
+                           Boundary* matched = nullptr) const {
     if (mode == Mode::kDisabled || groups_.empty() || reading.size() < 2 ||
         reading.size() > 16 || top.size() < 3 || top.size() > 18 ||
         !Reading(reading)) return {};
     std::u32string answer;
+    const Boundary* boundary = nullptr;
     for (std::size_t n = 1; n <= 2 && n + 2 <= top.size(); ++n) {
       const auto stem = top.substr(0, top.size() - n);
       if (!Kanji(stem)) continue;
@@ -89,11 +91,14 @@ class CompoundHistory {
         for (int j = 0; j < 2; ++j) {
           if (pair[j].text != suffix) continue;
           const auto other = stem + pair[1 - j].text;
-          if (!answer.empty() && answer != other) return {};
+          // Even equal outputs can have different suffix readings.
+          if (boundary != nullptr) return {};
+          boundary = &it->first;
           answer = other;
         }
       }
     }
+    if (matched && boundary) *matched = *boundary;
     return answer;
   }
 

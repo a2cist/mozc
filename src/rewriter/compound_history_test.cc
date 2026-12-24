@@ -33,7 +33,10 @@ int main() {
   for (int i = 0; i < 100; ++i) h.Commit(key, U"化", 7 + i, learn, true);
   check(h.Lookup(key, read) ==
             std::vector<std::u32string>{U"自由化", U"自由か"}, "frequency");
-  check(h.Alternate(U"じゆうか", U"自由化", read) == U"自由か", "joined");
+  History::Boundary matched;
+  check(h.Alternate(U"じゆうか", U"自由化", read, &matched) == U"自由か", "joined");
+  check(matched.stem_reading == U"じゆう" && matched.stem == U"自由" &&
+        matched.ending_reading == U"か", "original boundary");
   check(h.Alternate(U"じゆうか", U"自由か", read) == U"自由化", "reverse");
   check(h.Alternate(U"じゆうか", U"自由化", off).empty(), "disabled");
   check(h.Alternate(U"じゆうか", U"事由化", read).empty(), "another stem");
@@ -49,6 +52,13 @@ int main() {
   check(ambiguous.Alternate(U"じゆうか", U"自由化", read).empty(), "ambiguous");
   check(ambiguous.Revert(4) &&
         ambiguous.Alternate(U"じゆうか", U"自由化", read) == U"自由か", "undo");
+  History duplicate;
+  for (const auto& b : {key, split}) {
+    duplicate.Commit(b, U"化", 8, learn, true);
+    duplicate.Commit(b, U"科", 9, learn, true);
+  }
+  check(duplicate.Alternate(U"じゆうか", U"自由化", read).empty(),
+        "same alternate with ambiguous suffix reading");
   check(h.Lookup(key, off).empty(), "private lookup");
   check(h.Lookup({U"じゆ", U"自由", U"うか"}, read).empty(), "boundary");
   check(h.Lookup({U"じゆう", U"事由", U"か"}, read).empty(), "homophone");

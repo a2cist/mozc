@@ -165,7 +165,8 @@ Rewriter::Rewriter(const engine::Modules& modules) {
   AddRewriter(std::make_unique<T13nPromotionRewriter>());
   if (absl::GetFlag(FLAGS_use_history_rewriter)) {
     AddRewriter(std::make_unique<experimental::CompoundHistoryRewriter>(
-        ConfigFileStream::GetFileName("user://custom_compound_v1.db")));
+        ConfigFileStream::GetFileName("user://custom_compound_v1.db"),
+        dictionary, modules.GetUserDictionary()));
   }
   AddRewriter(std::make_unique<experimental::RomajiTypoRewriter>(dictionary));
   AddRewriter(std::make_unique<experimental::NamePredictionRewriter>());

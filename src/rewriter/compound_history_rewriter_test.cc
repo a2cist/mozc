@@ -1,6 +1,12 @@
 #include "rewriter/compound_history_rewriter.h"
 
 #include <cstdint>
+#include <string>
+#include <vector>
+
+#include "absl/strings/string_view.h"
+#include "dictionary/dictionary_interface.h"
+#include "protocol/user_dictionary_storage.pb.h"
 
 #include "base/config_file_stream.h"
 #include "testing/mozctest.h"
@@ -45,6 +51,104 @@ void Fill(Segments* segments, uint64_t id, bool kana) {
     b->set_segment_type(Segment::FIXED_VALUE);
     segments->set_revert_id(id);
   }
+}
+
+class EndingDictionary final : public dictionary::UserDictionaryInterface {
+ public:
+  using dictionary::DictionaryInterface::LookupExact;
+  bool available = true;
+  std::string hidden;
+  mutable int calls = 0;
+  void LookupExact(absl::string_view key, Callback* cb) const override {
+    ++calls;
+    if (!available || key != "か") return;
+    using T = dictionary::Token;
+    cb->OnToken(key, key, T(key, "か", 0, 1381, 1381, T::NONE));
+    cb->OnToken(key, key, T(key, "か", 0, 325, 325, T::NONE));
+    cb->OnToken(key, key, T(key, "か", 0, 1, 1, T::USER_DICTIONARY));
+    cb->OnToken(key, key, T(key, "化", 8, 1941, 1941, T::NONE));
+  }
+  bool IsSuppressedEntry(absl::string_view, absl::string_view value) const override {
+    return value == hidden;
+  }
+  bool HasSuppressedEntries() const override { return !hidden.empty(); }
+  void WaitForReloader() override {}
+  std::vector<std::string> GetPosList() const override { return {}; }
+  bool Load(const user_dictionary::UserDictionaryStorage&) override { return true; }
+};
+
+TEST(CompoundHistoryRewriterTest, RecoverMissingJoinedVariant) {
+  EndingDictionary dict;
+  CompoundHistoryRewriter rewriter("", dict, dict);
+  const auto request = RequestForTest(true);
+  Segments kanji, kana;
+  Fill(&kanji, 1, false);
+  Fill(&kana, 2, true);
+  rewriter.Finish(request, kanji);
+  Segments query;
+  auto* segment = query.push_back_segment();
+  segment->set_key("じゆうか");
+  auto* top = segment->add_candidate();
+  top->key = "じゆうか";
+  top->value = "自由化";
+  top->lid = 1931;
+  top->rid = 1941;
+  EXPECT_FALSE(rewriter.Rewrite(request, &query));
+  rewriter.Finish(request, kana);
+  EXPECT_FALSE(rewriter.Rewrite(RequestForTest(true, true), &query));
+  dict.hidden = "自由か";
+  EXPECT_FALSE(rewriter.Rewrite(request, &query));
+  dict.hidden = "か";
+  EXPECT_FALSE(rewriter.Rewrite(request, &query));
+  EXPECT_EQ(dict.calls, 0);
+  dict.hidden.clear();
+  dict.available = false;
+  EXPECT_FALSE(rewriter.Rewrite(request, &query));
+  dict.available = true;
+  ASSERT_TRUE(rewriter.Rewrite(request, &query));
+  ASSERT_EQ(segment->candidates_size(), 2);
+  EXPECT_EQ(segment->candidate(0).value, "自由化");
+  const auto& alt = segment->candidate(1);
+  EXPECT_EQ(alt.value, "自由か");
+  EXPECT_EQ(alt.key, "じゆうか");
+  EXPECT_EQ(alt.lid, 1931);
+  EXPECT_EQ(alt.rid, 325);
+  EXPECT_TRUE(alt.attributes & converter::Attribute::NO_LEARNING);
+  EXPECT_FALSE(rewriter.Rewrite(request, &query));
+  EXPECT_EQ(dict.calls, 2);
+
+  Segments reverse;
+  auto* other = reverse.push_back_segment();
+  other->set_key("じゆうか");
+  auto* original = other->add_candidate();
+  original->key = "じゆうか";
+  original->value = "自由か";
+  ASSERT_TRUE(rewriter.Rewrite(request, &reverse));
+  ASSERT_EQ(other->candidates_size(), 2);
+  EXPECT_EQ(other->candidate(1).value, "自由化");
+  EXPECT_EQ(other->candidate(1).rid, 1941);
+}
+
+TEST(CompoundHistoryRewriterTest, RecoverMissingSplitEnding) {
+  EndingDictionary dict;
+  CompoundHistoryRewriter rewriter("", dict, dict);
+  const auto request = RequestForTest(true);
+  Segments kanji, kana, query;
+  Fill(&kanji, 1, false);
+  Fill(&kana, 2, true);
+  Fill(&query, 0, false);
+  rewriter.Finish(request, kanji);
+  rewriter.Finish(request, kana);
+  query.mutable_conversion_segment(1)->mutable_candidate(1)->value = "科";
+  dict.hidden = "自由か";
+  EXPECT_FALSE(rewriter.Rewrite(request, &query));
+  dict.hidden.clear();
+  ASSERT_TRUE(rewriter.Rewrite(request, &query));
+  const auto& first = query.conversion_segment(0);
+  ASSERT_EQ(first.candidates_size(), 3);
+  EXPECT_EQ(first.candidate(2).value, "自由か");
+  EXPECT_EQ(first.candidate(2).rid, 325);
+  EXPECT_EQ(first.candidate(2).converted_segment_count, 2);
 }
 
 class CompoundStorageTest : public testing::TestWithTempUserProfile {};

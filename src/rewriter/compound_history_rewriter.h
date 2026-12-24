@@ -1,6 +1,7 @@
 #ifndef MOZC_REWRITER_COMPOUND_HISTORY_REWRITER_H_
 #define MOZC_REWRITER_COMPOUND_HISTORY_REWRITER_H_
 
+#include <cstdint>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -15,6 +16,7 @@
 #include "converter/attribute.h"
 #include "converter/candidate.h"
 #include "converter/segments.h"
+#include "dictionary/dictionary_interface.h"
 #include "protocol/commands.pb.h"
 #include "protocol/config.pb.h"
 #include "request/conversion_request.h"
@@ -28,6 +30,14 @@ class CompoundHistoryRewriter final : public RewriterInterface {
   // Tests may omit the filename to keep the rewriter in memory.
   explicit CompoundHistoryRewriter(std::string filename = {})
       : filename_(std::move(filename)), loaded_(filename_.empty()) {}
+
+  CompoundHistoryRewriter(std::string filename,
+                          const dictionary::DictionaryInterface& dictionary,
+                          const dictionary::UserDictionaryInterface& user)
+      : CompoundHistoryRewriter(std::move(filename)) {
+    dictionary_ = &dictionary;
+    user_ = &user;
+  }
 
   bool Sync() override {
     std::lock_guard<std::mutex> guard(mu_);
@@ -58,7 +68,7 @@ class CompoundHistoryRewriter final : public RewriterInterface {
   bool Rewrite(const ConversionRequest& request,
                Segments* segments) const override {
     if (segments->conversion_segments_size() == 1 && Allowed(request)) {
-      return PromoteAlternate(segments->mutable_conversion_segment(0));
+      return PromoteAlternate(request, segments->mutable_conversion_segment(0));
     }
     const auto key = Extract(request, *segments, Segment::FREE);
     if (!key) return false;
@@ -81,24 +91,29 @@ class CompoundHistoryRewriter final : public RewriterInterface {
         return false;
       }
     }
-    // Only reuse endings available in this conversion. Copy the matching
-    // right POS rather than borrowing the POS of a different suffix.
+    // Prefer the converter’s POS. Only recover a missing ending by exact lookup.
     converter::Candidate pair[2];
     for (int n = 0; n < 2; ++n) {
       auto& out = pair[n];
       out.value = strings::Utf32ToUtf8(values[n]);
+      if (Suppressed(reading, out.value)) return false;
       const auto& stem = first->candidate(0);
       const std::string suffix = out.value.substr(stem.value.size());
       bool found = false;
       for (size_t i = 0; i < second.candidates_size(); ++i) {
         const auto& end = second.candidate(i);
-        if (end.value == suffix && Eligible(end, second)) {
+        if (end.value == suffix) {
+          if (!Eligible(end, second)) return false;
           out.rid = end.rid;
           found = true;
           break;
         }
       }
-      if (!found) return false;
+      if (!found) {
+        const auto rid = ResolveEnding(request, *key, out.value);
+        if (!rid) return false;
+        out.rid = *rid;
+      }
       out.lid = stem.lid;
       out.key = reading;
       out.content_key = reading;
@@ -146,10 +161,37 @@ class CompoundHistoryRewriter final : public RewriterInterface {
            request.config().use_history_suggest();
   }
 
-  bool PromoteAlternate(Segment* segment) const {
+  bool Suppressed(const std::string& reading, const std::string& value) const {
+    return user_ && user_->IsSuppressedEntry(reading, value);
+  }
+
+  std::optional<uint16_t> ResolveEnding(
+      const ConversionRequest& request, const CompoundHistory::Boundary& key,
+      const std::string& target) const {
+    if (!dictionary_) return std::nullopt;
+    const auto reading = strings::Utf32ToUtf8(key.ending_reading);
+    const auto suffix = target.substr(strings::Utf32ToUtf8(key.stem).size());
+    if (Suppressed(reading, suffix)) return std::nullopt;
+    std::optional<dictionary::Token> best;
+    dictionary::InlineCallback callback;
+    callback.OnToken([&](auto, auto, dictionary::Token token) {
+      if (token.key == reading && token.value == suffix &&
+          token.attributes == dictionary::Token::NONE && token.rid != 0 &&
+          (!best || token.cost < best->cost ||
+           (token.cost == best->cost && token.rid < best->rid))) {
+        best = std::move(token);
+      }
+      return dictionary::DictionaryInterface::Callback::TRAVERSE_CONTINUE;
+    });
+    dictionary_->LookupExact(reading, request.options(), &callback);
+    if (!best) return std::nullopt;
+    return best->rid;
+  }
+
+  bool PromoteAlternate(const ConversionRequest& request, Segment* segment) const {
     using A = converter::Attribute;
     if (segment->segment_type() != Segment::FREE ||
-        segment->candidates_size() < 3 || segment->key().size() > 48 ||
+        segment->candidates_size() == 0 || segment->key().size() > 48 ||
         segment->candidate(0).value.size() > 54) return false;
     const auto& top = segment->candidate(0);
     if (!Eligible(top, *segment) ||
@@ -157,13 +199,16 @@ class CompoundHistoryRewriter final : public RewriterInterface {
     const auto reading = strings::Utf8ToUtf32(segment->key());
     const auto value = strings::Utf8ToUtf32(top.value);
     std::u32string other;
+    CompoundHistory::Boundary boundary;
     {
       std::lock_guard<std::mutex> guard(mu_);
       if (!LoadLocked()) return false;
-      other = history_.Alternate(reading, value, CompoundHistory::Mode::kReadOnly);
+      other = history_.Alternate(reading, value, CompoundHistory::Mode::kReadOnly,
+                                 &boundary);
     }
     if (other.empty()) return false;
     const auto target = strings::Utf32ToUtf8(other);
+    if (Suppressed(top.key, target)) return false;
     for (size_t i = 1; i < segment->candidates_size(); ++i) {
       const auto& c = segment->candidate(i);
       if (!Eligible(c, *segment) ||
@@ -174,7 +219,19 @@ class CompoundHistoryRewriter final : public RewriterInterface {
       segment->move_candidate(static_cast<int>(i), 1);
       return true;
     }
-    return false;
+    const auto rid = ResolveEnding(request, boundary, target);
+    if (!rid) return false;
+    converter::Candidate out;
+    out.key = top.key;
+    out.content_key = out.key;
+    out.value = target;
+    out.content_value = target;
+    out.lid = top.lid;
+    out.rid = *rid;
+    out.cost = top.cost;
+    out.attributes = A::NO_LEARNING;
+    *segment->insert_candidate(1) = std::move(out);
+    return true;
   }
 
   static std::optional<CompoundHistory::Boundary> Extract(
@@ -217,6 +274,9 @@ class CompoundHistoryRewriter final : public RewriterInterface {
     return true;
   }
 
+  // Borrowed from engine::Modules, which outlives the rewriter.
+  const dictionary::DictionaryInterface* dictionary_ = nullptr;
+  const dictionary::UserDictionaryInterface* user_ = nullptr;
   const std::string filename_;
   mutable bool loaded_;
   bool dirty_ = false;
