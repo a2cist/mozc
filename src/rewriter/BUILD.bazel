@@ -1551,6 +1551,7 @@ mozc_cc_library(
         ":ivs_variants_rewriter",
         ":language_aware_rewriter",
         ":merger_rewriter",
+        ":name_prediction_rewriter",
         ":number_rewriter",
         ":remove_redundant_candidate_rewriter",
         ":romaji_typo_rewriter",
@@ -1869,5 +1870,44 @@ mozc_cc_test(
         "//request:conversion_request",
         "//testing:gunit_main",
         "@com_google_absl//absl/strings:string_view",
+    ],
+)
+
+mozc_cc_library(
+    name = "name_index",
+    hdrs = ["name_index.h"],
+)
+
+mozc_cc_test(
+    name = "name_index_test",
+    size = "small",
+    srcs = ["name_index_test.cc"],
+    deps = [":name_index"],
+)
+
+mozc_cc_library(
+    name = "name_prediction_rewriter",
+    hdrs = ["name_prediction_rewriter.h"],
+    deps = [
+        ":name_index",
+        ":rewriter_interface",
+        "//converter:attribute",
+        "//converter:segments",
+        "//protocol:commands_cc_proto",
+        "//protocol:config_cc_proto",
+        "//request:conversion_request",
+    ],
+)
+
+mozc_cc_test(
+    name = "name_prediction_rewriter_test",
+    size = "small",
+    srcs = ["name_prediction_rewriter_test.cc"],
+    deps = [
+        ":name_prediction_rewriter",
+        "//converter:segments",
+        "//protocol:config_cc_proto",
+        "//request:conversion_request",
+        "//testing:gunit_main",
     ],
 )

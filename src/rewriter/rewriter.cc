@@ -58,6 +58,7 @@
 #include "rewriter/fortune_rewriter.h"
 #include "rewriter/ivs_variants_rewriter.h"
 #include "rewriter/language_aware_rewriter.h"
+#include "rewriter/name_prediction_rewriter.h"
 #include "rewriter/number_rewriter.h"
 #include "rewriter/remove_redundant_candidate_rewriter.h"
 #include "rewriter/single_kanji_rewriter.h"
@@ -167,6 +168,7 @@ Rewriter::Rewriter(const engine::Modules& modules) {
         ConfigFileStream::GetFileName("user://custom_compound_v1.db")));
   }
   AddRewriter(std::make_unique<experimental::RomajiTypoRewriter>(dictionary));
+  AddRewriter(std::make_unique<experimental::NamePredictionRewriter>());
   AddRewriter(make_unique_from_tuples<EnvironmentalFilterRewriter>(
       data_manager.GetEmojiRewriterData()));
   AddRewriter(std::make_unique<RemoveRedundantCandidateRewriter>());

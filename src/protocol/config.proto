@@ -382,4 +382,5 @@ message Config {
   // Profile-local, two-segment compound history experiment.
   optional bool custom_compound_history = 501 [default = false];
   optional bool custom_romaji_typos = 502 [default = false];
+  optional bool custom_name_prediction = 503 [default = false];
 }
