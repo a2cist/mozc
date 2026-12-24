@@ -1876,6 +1876,7 @@ mozc_cc_test(
 mozc_cc_library(
     name = "name_index",
     hdrs = ["name_index.h"],
+    textual_hdrs = ["name_entries.inc"],
 )
 
 mozc_cc_test(

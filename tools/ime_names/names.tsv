@@ -1,0 +1,47 @@
+# reading\tvalue\tsource (UTF-8, actual tab separators)
+# kimetsu https://kimetsu.com/anime/character/yukakuhen/
+# jujutsu https://jujutsukaisen.jp/character/
+# heroaca https://heroaca.com/character/chara_group01/
+# regression: the original prefix test example
+# Readings are manually entered. Check redistribution rights before releases.
+あがつまぜんいつ	我妻善逸	kimetsu
+いたどりゆうじ	虎杖悠仁	jujutsu
+おっこつゆうた	乙骨憂太	jujutsu
+かしもはじめ	鹿紫雲一	jujutsu
+かまどたんじろう	竈門炭治郎	kimetsu
+かまどねずこ	竈門禰豆子	kimetsu
+ぜんいんおうぎ	禪院扇	jujutsu
+ぜんいんなおや	禪院直哉	jujutsu
+ぜんいんまい	禪院真依	jujutsu
+ぜんいんまき	禪院真希	jujutsu
+たかばふみひこ	髙羽史彦	jujutsu
+ちょうそう	脹相	jujutsu
+つくもゆき	九十九由基	jujutsu
+はかりきんじ	秤金次	jujutsu
+はしびらいのすけ	嘴平伊之助	kimetsu
+ひぐるまひろみ	日車寛見	jujutsu
+ふしぐろめぐみ	伏黒恵	jujutsu
+ほしきらら	星綺羅羅	jujutsu
+まだらめばく	斑目貘	regression
+やがまさみち	夜蛾正道	jujutsu
+みどりやいずく	緑谷出久	heroaca
+ばくごうかつき	爆豪勝己	heroaca
+うららかおちゃこ	麗日お茶子	heroaca
+いいだてんや	飯田天哉	heroaca
+とどろきしょうと	轟焦凍	heroaca
+あすいつゆ	蛙吹梅雨	heroaca
+みねたみのる	峰田実	heroaca
+きりしまえいじろう	切島鋭児郎	heroaca
+やおよろずもも	八百万百	heroaca
+とこやみふみかげ	常闇踏陰	heroaca
+かみなりでんき	上鳴電気	heroaca
+あおやまゆうが	青山優雅	heroaca
+じろうきょうか	耳郎響香	heroaca
+あしどみな	芦戸三奈	heroaca
+しょうじめぞう	障子目蔵	heroaca
+おじろましらお	尾白猿夫	heroaca
+せろはんた	瀬呂範太	heroaca
+はがくれとおる	葉隠透	heroaca
+さとうりきどう	砂藤力道	heroaca
+こうだこうじ	口田甲司	heroaca
+しんそうひとし	心操人使	heroaca

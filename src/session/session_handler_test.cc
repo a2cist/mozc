@@ -266,6 +266,63 @@ TEST_F(SessionHandlerTest, MaxSessionSizeTest) {
   }
 }
 
+// Real desktop key events, a clean test profile and no handcrafted segment.
+TEST_F(SessionHandlerTest, CustomNameFromRomajiToCommit) {
+  config::Config config;
+  config::ConfigHandler::GetDefaultConfig(&config);
+  config.set_custom_name_prediction(true);
+  config.set_use_dictionary_suggest(true);
+  config.set_use_history_suggest(false);
+  config.set_preedit_method(config::Config::ROMAN);
+  config.set_suggestions_size(5);
+  config::ConfigHandler::SetConfig(config);
+  SessionHandler handler(CreateMockDataEngine());
+  uint64_t id = 0;
+  ASSERT_TRUE(CreateSession(handler, &id));
+
+  commands::Command command;
+  auto send = [&](int code) {
+    command.Clear();
+    auto* input = command.mutable_input();
+    input->set_id(id);
+    input->set_type(commands::Input::SEND_KEY);
+    if (code == 0) {
+      input->mutable_key()->set_special_key(commands::KeyEvent::ON);
+    } else {
+      input->mutable_key()->set_key_code(code);
+    }
+    return handler.EvalCommand(&command);
+  };
+  ASSERT_TRUE(send(0));
+  for (char key : std::string("madarameba")) {
+    ASSERT_TRUE(send(key));
+    EXPECT_FALSE(command.output().has_result());
+  }
+  const auto& words = command.output().all_candidate_words();
+  int selected = -1;
+  int matches = 0;
+  for (int i = 0; i < words.candidates_size(); ++i) {
+    const auto& word = words.candidates(i);
+    if (word.value() == "斑目貘") {
+      ++matches;
+      EXPECT_LT(i, 5);
+      ASSERT_TRUE(word.has_id());
+      selected = word.id();
+    }
+  }
+  ASSERT_EQ(matches, 1);
+  command.Clear();
+  auto* input = command.mutable_input();
+  input->set_id(id);
+  input->set_type(commands::Input::SEND_COMMAND);
+  input->mutable_command()->set_type(commands::SessionCommand::SUBMIT_CANDIDATE);
+  input->mutable_command()->set_id(selected);
+  ASSERT_TRUE(handler.EvalCommand(&command));
+  EXPECT_EQ(command.output().result().value(), "斑目貘");
+  EXPECT_FALSE(command.output().has_preedit());
+  EXPECT_TRUE(DeleteSession(handler, id));
+}
+
 TEST_F(SessionHandlerTest, CreateSession_ConfigTest) {
   // Setting ATOK to ConfigHandler before all other initializations.
   //  Not using SET_CONFIG command
