@@ -168,6 +168,9 @@ bool MaybePromoteKatakana(const ConversionRequest& request, Segment* segment) {
 bool MaybePromoteDesktopKatakana(const ConversionRequest& request,
                                  Segment* segment) {
   if (!request.config().custom_desktop_katakana_promotion() ||
+      !request.config().use_t13n_conversion() ||
+      request.request_type() == ConversionRequest::PARTIAL_PREDICTION ||
+      request.request_type() == ConversionRequest::PARTIAL_SUGGESTION ||
       IsLatinInputMode(request) || segment->candidates_size() == 0 ||
       segment->meta_candidates_size() <= transliteration::FULL_KATAKANA) {
     return false;
@@ -186,6 +189,7 @@ bool MaybePromoteDesktopKatakana(const ConversionRequest& request,
       converter::Attribute::USER_HISTORY_PREDICTION |
       converter::Attribute::USER_SEGMENT_HISTORY_REWRITER |
       converter::Attribute::RERANKED | converter::Attribute::USER_DICTIONARY |
+      converter::Attribute::PARTIALLY_KEY_CONSUMED |
       converter::Attribute::NO_MODIFICATION;
   const auto& first = segment->candidate(0);
   if (first.key != key || first.value != key ||

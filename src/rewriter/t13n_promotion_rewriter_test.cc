@@ -191,6 +191,33 @@ TEST_F(T13nPromotionRewriterTest, DesktopPromotionMovesExistingCandidate) {
   EXPECT_EQ(segment->candidates_size(), 4);
 }
 
+TEST_F(T13nPromotionRewriterTest, DesktopSkipsPartialCandidate) {
+  Segments segments;
+  Segment* segment = MakeDesktopUnknownSegment(&segments);
+  segment->mutable_candidate(0)->attributes =
+      converter::Attribute::PARTIALLY_KEY_CONSUMED;
+  segment->mutable_candidate(0)->consumed_key_size = 2;
+  const T13nPromotionRewriter rewriter;
+  EXPECT_FALSE(rewriter.Rewrite(CreateDesktopPromotionRequest(), &segments));
+  EXPECT_EQ(segment->candidates_size(), 1);
+}
+
+TEST_F(T13nPromotionRewriterTest, DesktopRespectsDisabledTransliteration) {
+  Segments segments;
+  Segment* segment = MakeDesktopUnknownSegment(&segments);
+  config::Config config;
+  config.set_custom_desktop_katakana_promotion(true);
+  config.set_use_t13n_conversion(false);
+  const ConversionRequest request =
+      ConversionRequestBuilder()
+          .SetConversionRequest(CreateDesktopPromotionRequest())
+          .SetConfig(config)
+          .Build();
+  const T13nPromotionRewriter rewriter;
+  EXPECT_FALSE(rewriter.Rewrite(request, &segments));
+  EXPECT_EQ(segment->candidates_size(), 1);
+}
+
 TEST_F(T13nPromotionRewriterTest, Capability) {
   T13nPromotionRewriter rewriter;
 
