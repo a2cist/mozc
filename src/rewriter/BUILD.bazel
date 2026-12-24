@@ -1553,6 +1553,7 @@ mozc_cc_library(
         ":merger_rewriter",
         ":number_rewriter",
         ":remove_redundant_candidate_rewriter",
+        ":romaji_typo_rewriter",
         ":single_kanji_rewriter",
         ":small_letter_rewriter",
         ":symbol_rewriter",
@@ -1565,6 +1566,7 @@ mozc_cc_library(
         ":variants_rewriter",
         ":version_rewriter",
         ":zipcode_rewriter",
+        "//base:config_file_stream",
         "//base:port",
         "//base/container:tuple",
         "//converter:converter_interface",
@@ -1792,12 +1794,15 @@ mozc_cc_library(
     deps = [
         ":compound_history",
         ":rewriter_interface",
+        "//base:file_util",
         "//base/strings:unicode",
         "//converter:attribute",
         "//converter:segments",
         "//protocol:commands_cc_proto",
         "//protocol:config_cc_proto",
         "//request:conversion_request",
+        "//storage:encrypted_string_storage",
+        "@com_google_absl//absl/status",
     ],
 )
 
@@ -1807,10 +1812,62 @@ mozc_cc_test(
     srcs = ["compound_history_rewriter_test.cc"],
     deps = [
         ":compound_history_rewriter",
+        "//base:config_file_stream",
         "//converter:segments",
         "//protocol:commands_cc_proto",
         "//protocol:config_cc_proto",
         "//request:conversion_request",
         "//testing:gunit_main",
+        "//testing:mozctest",
+    ],
+)
+
+mozc_cc_library(
+    name = "romaji_edits",
+    hdrs = [
+        "romaji_edits.h",
+        "romaji_typo_score.h",
+    ],
+)
+
+mozc_cc_test(
+    name = "romaji_typo_score_test",
+    size = "small",
+    srcs = ["romaji_typo_score_test.cc"],
+    deps = [":romaji_edits"],
+)
+
+mozc_cc_library(
+    name = "romaji_typo_rewriter",
+    hdrs = ["romaji_typo_rewriter.h"],
+    deps = [
+        ":rewriter_interface",
+        ":romaji_edits",
+        "//base:util",
+        "//base/strings:japanese",
+        "//composer",
+        "//converter:attribute",
+        "//converter:segments",
+        "//dictionary:dictionary_interface",
+        "//protocol:commands_cc_proto",
+        "//protocol:config_cc_proto",
+        "//request:conversion_request",
+    ],
+)
+
+mozc_cc_test(
+    name = "romaji_typo_rewriter_test",
+    size = "small",
+    srcs = ["romaji_typo_rewriter_test.cc"],
+    deps = [
+        ":romaji_typo_rewriter",
+        "//composer",
+        "//converter:attribute",
+        "//converter:segments",
+        "//dictionary:dictionary_interface",
+        "//protocol:config_cc_proto",
+        "//request:conversion_request",
+        "//testing:gunit_main",
+        "@com_google_absl//absl/strings:string_view",
     ],
 )

@@ -58,5 +58,23 @@ int main() {
   h.Commit(third, U"し", 118, learn, true);
   check(h.Lookup(third, read) ==
             std::vector<std::u32string>{U"制作誌", U"制作し"}, "different suffix");
+  const auto bytes = h.Serialize();
+  History restarted;
+  check(restarted.Restore(bytes), "load");
+  check(restarted.Lookup(third, read) == h.Lookup(third, read), "restart");
+  check(!restarted.Revert(118), "no undo across sessions");
+  for (std::size_t n = 0; n < bytes.size(); ++n)
+    check(!restarted.Restore(bytes.substr(0, n)), "truncation");
+  check(!restarted.Restore(bytes + "x"), "trailing bytes");
+  check(!restarted.Restore("BAD1" + bytes.substr(4)), "version");
+  check(restarted.Serialize() == bytes, "non-destructive failure");
+  restarted.Clear();
+  check(h.Restore(restarted.Serialize()) && h.Lookup(third, read).empty(),
+        "empty snapshot");
+  h.Commit(key, U"化", 119, learn, true);
+  check(restarted.Restore(h.Serialize()) && restarted.Lookup(key, read).empty(),
+        "pending stays inactive");
+  restarted.Commit(key, U"か", 120, learn, true);
+  check(restarted.Lookup(key, read).size() == 2, "cross-session activation");
   return errors != 0;
 }

@@ -4,6 +4,12 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <utility>
+#include <vector>
+
+#include "absl/status/status.h"
+#include "base/file_util.h"
+#include "storage/encrypted_string_storage.h"
 
 #include "base/strings/unicode.h"
 #include "converter/attribute.h"
@@ -19,6 +25,23 @@ namespace mozc::experimental {
 
 class CompoundHistoryRewriter final : public RewriterInterface {
  public:
+  // Tests may omit the filename to keep the rewriter in memory.
+  explicit CompoundHistoryRewriter(std::string filename = {})
+      : filename_(std::move(filename)), loaded_(filename_.empty()) {}
+
+  bool Sync() override {
+    std::lock_guard<std::mutex> guard(mu_);
+    return SaveLocked();
+  }
+
+  bool Reload() override {
+    std::lock_guard<std::mutex> guard(mu_);
+    if (filename_.empty() || !loaded_) return true;
+    if (!SaveLocked()) return false;
+    loaded_ = false;
+    return LoadLocked();
+  }
+
   void Finish(const ConversionRequest& request,
               const Segments& segments) override {
     const auto key = Extract(request, segments, Segment::FIXED_VALUE);
@@ -27,8 +50,9 @@ class CompoundHistoryRewriter final : public RewriterInterface {
     const auto ending = strings::Utf8ToUtf32(
         segments.conversion_segment(1).candidate(0).value);
     std::lock_guard<std::mutex> guard(mu_);
-    history_.Commit(*key, ending, segments.revert_id(),
-                    CompoundHistory::Mode::kLearn, true);
+    if (!LoadLocked()) return;
+    if (history_.Commit(*key, ending, segments.revert_id(),
+                        CompoundHistory::Mode::kLearn, true)) dirty_ = true;
   }
 
   bool Rewrite(const ConversionRequest& request,
@@ -37,6 +61,7 @@ class CompoundHistoryRewriter final : public RewriterInterface {
     if (!key) return false;
     const auto values = [&] {
       std::lock_guard<std::mutex> guard(mu_);
+      if (!LoadLocked()) return std::vector<std::u32string>{};
       return history_.Lookup(*key, CompoundHistory::Mode::kReadOnly);
     }();
     if (values.size() != 2) return false;
@@ -86,12 +111,18 @@ class CompoundHistoryRewriter final : public RewriterInterface {
 
   void Revert(const Segments& segments) override {
     std::lock_guard<std::mutex> guard(mu_);
-    history_.Revert(segments.revert_id());
+    if (loaded_ && history_.Revert(segments.revert_id())) dirty_ = true;
   }
 
   void Clear() override {
     std::lock_guard<std::mutex> guard(mu_);
     history_.Clear();
+    loaded_ = true;
+    if (!filename_.empty()) {
+      dirty_ = !FileUtil::UnlinkIfExists(filename_).ok();
+      (void)FileUtil::UnlinkIfExists(filename_ + ".tmp");
+      if (dirty_) SaveLocked();
+    }
   }
 
  private:
@@ -126,8 +157,33 @@ class CompoundHistoryRewriter final : public RewriterInterface {
                                      strings::Utf8ToUtf32(b.key())};
   }
 
+  bool LoadLocked() const {
+    if (loaded_) return true;
+    const auto status = FileUtil::FileExists(filename_);
+    if (absl::IsNotFound(status)) {
+      history_.Clear();
+    } else {
+      std::string bytes;
+      if (!status.ok() || !storage::EncryptedStringStorage(filename_).Load(&bytes) ||
+          !history_.Restore(bytes)) return false;
+    }
+    loaded_ = true;
+    return true;
+  }
+
+  bool SaveLocked() {
+    if (!dirty_ || filename_.empty()) return true;
+    if (!storage::EncryptedStringStorage(filename_).Save(history_.Serialize()))
+      return false;
+    dirty_ = false;
+    return true;
+  }
+
+  const std::string filename_;
+  mutable bool loaded_;
+  bool dirty_ = false;
   mutable std::mutex mu_;
-  CompoundHistory history_;
+  mutable CompoundHistory history_;
 };
 
 }  // namespace mozc::experimental

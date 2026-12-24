@@ -80,6 +80,80 @@ class CompoundHistory {
     return true;
   }
 
+  // Versioned, little-endian snapshot. Never serialize undo or raw key events.
+  std::string Serialize() const {
+    std::string bytes = "MCH1";
+    auto number = [&](std::uint32_t n) {
+      for (int i = 0; i < 4; ++i) {
+        bytes.push_back(static_cast<char>(n & 255));
+        n >>= 8;
+      }
+    };
+    auto field = [&](const std::u32string& s) {
+      number(s.size());
+      for (char32_t c : s) number(c);
+    };
+    number(groups_.size());
+    for (const auto& [key, variants] : groups_) {
+      field(key.stem_reading);
+      field(key.stem);
+      field(key.ending_reading);
+      number(variants.size());
+      for (const auto& v : variants) {
+        field(v.text);
+        number(v.count);
+      }
+    }
+    return bytes;
+  }
+
+  bool Restore(std::string_view bytes) {
+    if (bytes.substr(0, 4) != "MCH1") return false;
+    bytes.remove_prefix(4);
+    auto number = [&]() -> std::uint32_t {
+      if (bytes.size() < 4) return 0xffffffffu;
+      std::uint32_t n = 0;
+      for (int i = 0; i < 4; ++i)
+        n |= static_cast<std::uint32_t>(
+                 static_cast<unsigned char>(bytes[i])) << (8 * i);
+      bytes.remove_prefix(4);
+      return n;
+    };
+    auto field = [&](std::u32string& s) {
+      const auto length = number();
+      if (length == 0 || length > 16 || bytes.size() < 4 * length) return false;
+      for (std::uint32_t i = 0; i < length; ++i) s.push_back(number());
+      return true;
+    };
+    const auto count = number();
+    if (count > limit_) return false;
+    decltype(groups_) restored;
+    for (std::uint32_t i = 0; i < count; ++i) {
+      Boundary key;
+      if (!field(key.stem_reading) || !field(key.stem) ||
+          !field(key.ending_reading) || !Valid(key)) return false;
+      const auto size = number();
+      if (size < 1 || size > 2) return false;
+      auto& variants = restored[key];
+      if (!variants.empty()) return false;
+      for (std::uint32_t j = 0; j < size; ++j) {
+        std::u32string text;
+        if (!field(text) || text.size() > 2 ||
+            (!Kanji(text) && text != key.ending_reading)) return false;
+        const auto n = number();
+        if (n == 0 || n > 1000000 ||
+            (j && (variants.front().text == text ||
+                   n > static_cast<std::uint32_t>(variants.front().count))))
+          return false;
+        variants.push_back({std::move(text), static_cast<int>(n)});
+      }
+    }
+    if (!bytes.empty()) return false;
+    groups_.swap(restored);
+    undo_.reset();
+    return true;
+  }
+
   void Clear() {
     groups_.clear();
     undo_.reset();

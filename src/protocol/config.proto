@@ -379,6 +379,7 @@ message Config {
   // Experimental desktop fallback for likely unknown katakana words.
   // Disabled by default until conversion quality has been evaluated.
   optional bool custom_desktop_katakana_promotion = 500 [default = false];
-  // Session-local, two-segment compound history experiment.
+  // Profile-local, two-segment compound history experiment.
   optional bool custom_compound_history = 501 [default = false];
+  optional bool custom_romaji_typos = 502 [default = false];
 }

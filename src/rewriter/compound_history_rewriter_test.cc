@@ -2,6 +2,8 @@
 
 #include <cstdint>
 
+#include "base/config_file_stream.h"
+#include "testing/mozctest.h"
 #include "converter/segments.h"
 #include "protocol/commands.pb.h"
 #include "protocol/config.pb.h"
@@ -42,6 +44,32 @@ void Fill(Segments* segments, uint64_t id, bool kana) {
     b->set_segment_type(Segment::FIXED_VALUE);
     segments->set_revert_id(id);
   }
+}
+
+class CompoundStorageTest : public testing::TestWithTempUserProfile {};
+
+TEST_F(CompoundStorageTest, SaveRestoreAndClear) {
+  const auto path = ConfigFileStream::GetFileName("user://compound_test.db");
+  const auto request = RequestForTest(true);
+  Segments kanji, kana, query;
+  Fill(&kanji, 1, false);
+  Fill(&kana, 2, true);
+  Fill(&query, 0, false);
+  {
+    CompoundHistoryRewriter writer(path);
+    writer.Finish(request, kanji);
+    writer.Finish(request, kana);
+    ASSERT_TRUE(writer.Sync());
+  }
+  {
+    CompoundHistoryRewriter reader(path);
+    ASSERT_TRUE(reader.Rewrite(request, &query));
+    reader.Clear();
+  }
+  Segments fresh;
+  Fill(&fresh, 0, false);
+  CompoundHistoryRewriter cleared(path);
+  EXPECT_FALSE(cleared.Rewrite(request, &fresh));
 }
 
 TEST(CompoundHistoryRewriterTest, ConfirmBothThenOfferWholePair) {
