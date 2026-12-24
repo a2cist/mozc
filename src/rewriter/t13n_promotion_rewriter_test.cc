@@ -128,6 +128,59 @@ ConversionRequest CreateDesktopPromotionRequest() {
       .Build();
 }
 
+TEST_F(T13nPromotionRewriterTest, DesktopKatakanaStrengthThresholds) {
+  const T13nPromotionRewriter rewriter;
+  using Config = config::Config;
+  struct Sample {
+    const char* key;
+    const char* value;
+    int length;
+  };
+  const Sample samples[] = {{"ぜ", "ゼ", 1}, {"ぜる", "ゼル", 2},
+                            {"ぜると", "ゼルト", 3}, {"ぜるとす", "ゼルトス", 4},
+                            {"ぐらんぜる", "グランゼル", 5}};
+  for (auto strength : {Config::KATAKANA_WEAK, Config::KATAKANA_STANDARD,
+                        Config::KATAKANA_STRONG}) {
+    Config config;
+    config.set_custom_desktop_katakana_promotion(true);
+    config.set_custom_katakana_strength(strength);
+    const int minimum = strength == Config::KATAKANA_WEAK ? 5
+                        : strength == Config::KATAKANA_STRONG ? 3 : 4;
+    for (bool continuation : {false, true}) {
+      commands::Context context;
+      if (continuation) context.set_preceding_text("グラン・");
+      for (const auto& sample : samples) {
+        SCOPED_TRACE(sample.key);
+        SCOPED_TRACE(minimum);
+        SCOPED_TRACE(continuation);
+        composer::Composer composer;
+        composer.SetInputMode(transliteration::HIRAGANA);
+        composer.SetPreeditTextForTestOnly(sample.key);
+        const auto request = ConversionRequestBuilder()
+                                 .SetConfig(config)
+                                 .SetComposer(composer)
+                                 .SetContext(context)
+                                 .SetRequestType(ConversionRequest::CONVERSION)
+                                 .Build();
+        Segments segments;
+        auto* segment = segments.push_back_segment();
+        segment->set_key(sample.key);
+        AddCandidateWithValue(sample.key, segment);
+        auto* meta = segment->mutable_meta_candidates();
+        meta->resize(transliteration::NUM_T13N_TYPES);
+        auto& katakana = meta->at(transliteration::FULL_KATAKANA);
+        katakana.key = sample.key;
+        katakana.value = sample.value;
+        const bool promote = sample.length >= minimum - (continuation ? 1 : 0);
+        ASSERT_EQ(rewriter.Rewrite(request, &segments), promote);
+        EXPECT_EQ(segment->candidate(0).value, sample.key);
+        ASSERT_EQ(segment->candidates_size(), promote ? 2 : 1);
+        if (promote) EXPECT_EQ(segment->candidate(1).value, sample.value);
+      }
+    }
+  }
+}
+
 TEST_F(T13nPromotionRewriterTest, ShortNameAfterKatakana) {
   const T13nPromotionRewriter rewriter;
   const auto check = [&](const char* left, bool expected, bool private_mode,

@@ -1871,12 +1871,15 @@ mozc_cc_test(
     deps = [
         ":romaji_typo_rewriter",
         "//composer",
+        "//composer:table",
         "//converter:attribute",
         "//converter:segments",
         "//dictionary:dictionary_interface",
+        "//protocol:commands_cc_proto",
         "//protocol:config_cc_proto",
         "//request:conversion_request",
         "//testing:gunit_main",
+        "//transliteration",
         "@com_google_absl//absl/strings:string_view",
     ],
 )

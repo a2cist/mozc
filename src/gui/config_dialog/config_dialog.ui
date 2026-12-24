@@ -1030,14 +1030,25 @@
            </property>
            <layout class="QVBoxLayout" name="customImeLayout">
             <item>
-             <widget class="QCheckBox" name="desktopKatakanaCheckBox">
-              <property name="text">
-               <string notr="true">未知語のカタカナ候補を上位に表示</string>
-              </property>
-              <property name="toolTip">
-               <string notr="true">文字種変換が有効なとき、ひらがなで入力した未知語のカタカナ表記を優先します。</string>
-              </property>
-             </widget>
+             <layout class="QHBoxLayout" name="desktopKatakanaLayout">
+              <item>
+               <widget class="QLabel" name="desktopKatakanaLabel">
+                <property name="text"><string notr="true">未知語のカタカナ優先度</string></property>
+                <property name="buddy"><cstring>desktopKatakanaComboBox</cstring></property>
+               </widget>
+              </item>
+              <item>
+               <widget class="QComboBox" name="desktopKatakanaComboBox">
+                <property name="toolTip">
+                 <string notr="true">第1候補を残し、カタカナを第2候補に表示します。直前がカタカナなら1文字短い読みから対象になります。文字種変換を有効にしてください。</string>
+                </property>
+                <item><property name="text"><string notr="true">オフ</string></property></item>
+                <item><property name="text"><string notr="true">弱（5文字から）</string></property></item>
+                <item><property name="text"><string notr="true">標準（4文字から）</string></property></item>
+                <item><property name="text"><string notr="true">強（3文字から）</string></property></item>
+               </widget>
+              </item>
+             </layout>
             </item>
             <item>
              <widget class="QCheckBox" name="compoundHistoryCheckBox">
@@ -1867,7 +1878,7 @@
   <tabstop>dictionarySuggestCheckBox</tabstop>
   <tabstop>realtimeConversionCheckBox</tabstop>
   <tabstop>suggestionsSizeSpinBox</tabstop>
-  <tabstop>desktopKatakanaCheckBox</tabstop>
+  <tabstop>desktopKatakanaComboBox</tabstop>
   <tabstop>compoundHistoryCheckBox</tabstop>
   <tabstop>romajiTyposCheckBox</tabstop>
   <tabstop>namePredictionCheckBox</tabstop>

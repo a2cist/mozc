@@ -241,7 +241,7 @@ ConfigDialog::ConfigDialog()
                    SIGNAL(clicked()), this, SLOT(LaunchAdministrationDialog()));
 
   QObject::connect(t13nConversionCheckBox, &QCheckBox::toggled,
-                   desktopKatakanaCheckBox, &QWidget::setEnabled);
+                   desktopKatakanaComboBox, &QWidget::setEnabled);
   QObject::connect(historySuggestCheckBox, &QCheckBox::toggled,
                    compoundHistoryCheckBox, &QWidget::setEnabled);
   QObject::connect(dictionarySuggestCheckBox, &QCheckBox::toggled,
@@ -567,12 +567,15 @@ void ConfigDialog::ConvertFromProto(const config::Config& config) {
   SET_CHECKBOX(historySuggestCheckBox, use_history_suggest);
   SET_CHECKBOX(dictionarySuggestCheckBox, use_dictionary_suggest);
   SET_CHECKBOX(realtimeConversionCheckBox, use_realtime_conversion);
-  SET_CHECKBOX(desktopKatakanaCheckBox, custom_desktop_katakana_promotion);
+  desktopKatakanaComboBox->setCurrentIndex(
+      config.custom_desktop_katakana_promotion()
+          ? static_cast<int>(config.custom_katakana_strength())
+          : 0);
   SET_CHECKBOX(compoundHistoryCheckBox, custom_compound_history);
   SET_CHECKBOX(romajiTyposCheckBox, custom_romaji_typos);
   SET_CHECKBOX(namePredictionCheckBox, custom_name_prediction);
 
-  desktopKatakanaCheckBox->setEnabled(t13nConversionCheckBox->isChecked());
+  desktopKatakanaComboBox->setEnabled(t13nConversionCheckBox->isChecked());
   compoundHistoryCheckBox->setEnabled(historySuggestCheckBox->isChecked());
   namePredictionCheckBox->setEnabled(dictionarySuggestCheckBox->isChecked());
 
@@ -668,7 +671,12 @@ void ConfigDialog::ConvertToProto(config::Config* config) const {
   GET_CHECKBOX(historySuggestCheckBox, use_history_suggest);
   GET_CHECKBOX(dictionarySuggestCheckBox, use_dictionary_suggest);
   GET_CHECKBOX(realtimeConversionCheckBox, use_realtime_conversion);
-  GET_CHECKBOX(desktopKatakanaCheckBox, custom_desktop_katakana_promotion);
+  const int strength = desktopKatakanaComboBox->currentIndex();
+  config->set_custom_desktop_katakana_promotion(strength > 0);
+  if (strength > 0) {
+    config->set_custom_katakana_strength(
+        static_cast<config::Config::KatakanaStrength>(strength));
+  }
   GET_CHECKBOX(compoundHistoryCheckBox, custom_compound_history);
   GET_CHECKBOX(romajiTyposCheckBox, custom_romaji_typos);
   GET_CHECKBOX(namePredictionCheckBox, custom_name_prediction);

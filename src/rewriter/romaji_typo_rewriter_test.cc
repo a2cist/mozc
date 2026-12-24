@@ -1,15 +1,19 @@
 #include "rewriter/romaji_typo_rewriter.h"
 
+#include <memory>
 #include <string>
 
 #include "absl/strings/string_view.h"
 #include "composer/composer.h"
+#include "composer/table.h"
 #include "converter/attribute.h"
 #include "converter/segments.h"
 #include "dictionary/dictionary_interface.h"
+#include "protocol/commands.pb.h"
 #include "protocol/config.pb.h"
 #include "request/conversion_request.h"
 #include "testing/gunit.h"
+#include "transliteration/transliteration.h"
 
 namespace mozc::experimental {
 namespace {
@@ -27,10 +31,21 @@ class TestDictionary final : public dictionary::DictionaryInterface {
   }
 };
 
+// The default Composer has an empty table. Load the desktop romaji rules
+// before sending keys so both the preedit and raw input match a real session.
+void ConfigureRomaji(composer::Composer& composer) {
+  auto table = std::make_shared<composer::Table>();
+  ASSERT_TRUE(table->InitializeWithRequestAndConfig(commands::Request(),
+                                                    config::Config()));
+  composer.SetTable(table);
+  composer.SetInputMode(transliteration::HIRAGANA);
+}
+
 TEST(RomajiTypoRewriterTest, PreserveKnownLiteralBeforeLookingForEdits) {
   TestDictionary dict;
   RomajiTypoRewriter rewriter(dict);
   composer::Composer composer;
+  ASSERT_NO_FATAL_FAILURE(ConfigureRomaji(composer));
   for (char c : std::string("uchimachigao"))
     composer.InsertCharacter(std::string(1, c));
   config::Config config;
@@ -60,6 +75,7 @@ TEST(RomajiTypoRewriterTest, ExplicitConversionOnly) {
   TestDictionary dict;
   RomajiTypoRewriter rewriter(dict);
   composer::Composer composer;
+  ASSERT_NO_FATAL_FAILURE(ConfigureRomaji(composer));
   for (char c : std::string("uchiamchigai"))
     composer.InsertCharacter(std::string(1, c));
   config::Config config;
@@ -95,6 +111,7 @@ TEST(RomajiTypoRewriterTest, MultipleAdjacentKeysAcrossSegments) {
   TestDictionary dict;
   RomajiTypoRewriter rewriter(dict);
   composer::Composer composer;
+  ASSERT_NO_FATAL_FAILURE(ConfigureRomaji(composer));
   for (char key : std::string("utomstigao"))
     composer.InsertCharacter(std::string(1, key));
   config::Config config;

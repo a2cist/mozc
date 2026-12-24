@@ -41,6 +41,7 @@
 #include "converter/candidate.h"
 #include "converter/segments.h"
 #include "protocol/commands.pb.h"
+#include "protocol/config.pb.h"
 #include "request/conversion_request.h"
 #include "rewriter/rewriter_interface.h"
 #include "rewriter/rewriter_util.h"
@@ -196,11 +197,22 @@ bool MaybePromoteDesktopKatakana(const ConversionRequest& request,
   }
   const auto key = segment->key();
   const auto length = Util::CharsLen(key);
-  if (length < 3 || !Util::IsScriptType(key, Util::HIRAGANA)) {
+  size_t minimum = 4;
+  switch (request.config().custom_katakana_strength()) {
+    case config::Config::KATAKANA_WEAK:
+      minimum = 5;
+      break;
+    case config::Config::KATAKANA_STRONG:
+      minimum = 3;
+      break;
+    default:
+      break;
+  }
+  if (length + 1 < minimum || !Util::IsScriptType(key, Util::HIRAGANA)) {
     return false;
   }
-  // Lower the four-character floor only for a short continuation.
-  if (length == 3 &&
+  // Only inspect context if it can change the decision.
+  if (length < minimum &&
       (request.incognito_mode() ||
        request.context().input_field_type() != commands::Context::NORMAL ||
        !FollowsKatakana(request.context().preceding_text()))) {
