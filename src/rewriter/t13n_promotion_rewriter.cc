@@ -162,6 +162,25 @@ bool MaybePromoteKatakana(const ConversionRequest& request, Segment* segment) {
                                               segment);
 }
 
+// Inspect only the immediate suffix. Never store surrounding text.
+bool FollowsKatakana(absl::string_view left) {
+  absl::string_view rest;
+  char32_t last;
+  if (!Util::SplitLastChar32(left, &rest, &last)) return false;
+  if (last == U'・') {
+    left = rest;
+    if (!Util::SplitLastChar32(left, &rest, &last)) return false;
+  }
+  char32_t prev;
+  left = rest;
+  if (!Util::SplitLastChar32(left, &rest, &prev)) return false;
+  const auto letter = [](char32_t c) { return c >= U'ァ' && c <= U'ヺ'; };
+  if (letter(prev)) return letter(last) || last == U'ー';
+  char32_t before;
+  return prev == U'ー' && letter(last) &&
+         Util::SplitLastChar32(rest, nullptr, &before) && letter(before);
+}
+
 // Conservative desktop heuristic: keep the top literal candidate and offer
 // full-width katakana next to it only when there is little evidence of a
 // known word. This is not a dictionary membership test.
@@ -176,7 +195,15 @@ bool MaybePromoteDesktopKatakana(const ConversionRequest& request,
     return false;
   }
   const auto key = segment->key();
-  if (Util::CharsLen(key) < 4 || !Util::IsScriptType(key, Util::HIRAGANA)) {
+  const auto length = Util::CharsLen(key);
+  if (length < 3 || !Util::IsScriptType(key, Util::HIRAGANA)) {
+    return false;
+  }
+  // Lower the four-character floor only for a short continuation.
+  if (length == 3 &&
+      (request.incognito_mode() ||
+       request.context().input_field_type() != commands::Context::NORMAL ||
+       !FollowsKatakana(request.context().preceding_text()))) {
     return false;
   }
   const converter::Candidate& katakana =

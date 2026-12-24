@@ -128,6 +128,55 @@ ConversionRequest CreateDesktopPromotionRequest() {
       .Build();
 }
 
+TEST_F(T13nPromotionRewriterTest, ShortNameAfterKatakana) {
+  const T13nPromotionRewriter rewriter;
+  const auto check = [&](const char* left, bool expected, bool private_mode,
+                         bool password, bool known) {
+    SCOPED_TRACE(left);
+    config::Config config;
+    config.set_custom_desktop_katakana_promotion(true);
+    config.set_incognito_mode(private_mode);
+    commands::Context context;
+    context.set_preceding_text(left);
+    if (password) context.set_input_field_type(commands::Context::PASSWORD);
+    composer::Composer composer;
+    composer.SetInputMode(transliteration::HIRAGANA);
+    composer.SetPreeditTextForTestOnly("ぜると");
+    const auto request = ConversionRequestBuilder()
+                             .SetConfig(config)
+                             .SetComposer(composer)
+                             .SetContext(context)
+                             .SetRequestType(ConversionRequest::CONVERSION)
+                             .Build();
+    Segments segments;
+    auto* segment = segments.push_back_segment();
+    segment->set_key("ぜると");
+    AddCandidateWithValue("ぜると", segment);
+    if (known) AddCandidateWithValue("別候補", segment);
+    auto* meta = segment->mutable_meta_candidates();
+    meta->resize(transliteration::NUM_T13N_TYPES);
+    auto& katakana = meta->at(transliteration::FULL_KATAKANA);
+    katakana.key = "ぜると";
+    katakana.value = "ゼルト";
+    ASSERT_EQ(rewriter.Rewrite(request, &segments), expected);
+    EXPECT_EQ(segment->candidate(0).value, "ぜると");
+    if (expected) {
+      ASSERT_EQ(segment->candidates_size(), 2);
+      EXPECT_EQ(segment->candidate(1).value, "ゼルト");
+      EXPECT_FALSE(rewriter.Rewrite(request, &segments));
+    }
+  };
+  for (const char* left : {"グラン", "名前はグラン・", "アー", "ルーナ・"}) {
+    check(left, true, false, false, false);
+  }
+  for (const char* left : {"", "名前は", "グ・", "グラン。", "グラン\n", "ーー", "ーゼ"}) {
+    check(left, false, false, false, false);
+  }
+  check("グラン・", false, true, false, false);
+  check("グラン・", false, false, true, false);
+  check("グラン・", false, false, false, true);
+}
+
 TEST_F(T13nPromotionRewriterTest, DesktopUsesGeneratedTransliteration) {
   const T13nPromotionRewriter rewriter;
   const ConversionRequest base = CreateDesktopPromotionRequest();

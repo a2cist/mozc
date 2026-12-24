@@ -2,10 +2,13 @@
 
 #include <cstdint>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "absl/strings/string_view.h"
+#include "data_manager/data_manager.h"
 #include "dictionary/dictionary_interface.h"
+#include "engine/modules.h"
 #include "protocol/user_dictionary_storage.pb.h"
 
 #include "base/config_file_stream.h"
@@ -152,6 +155,69 @@ TEST(CompoundHistoryRewriterTest, RecoverMissingSplitEnding) {
 }
 
 class CompoundStorageTest : public testing::TestWithTempUserProfile {};
+
+// Real OSS dictionary, synthetic segment boundaries. No per-word rules.
+TEST_F(CompoundStorageTest, RecoverDifferentEndingsWithOssDictionary) {
+  auto data = DataManager::CreateFromFile(
+      testing::GetSourcePath({"data_manager", "oss", "mozc.data"}),
+      "\xEFMOZC\x0D\x0A");
+  ASSERT_TRUE(data.ok()) << data.status();
+  auto modules = engine::Modules::Create(std::move(data).value());
+  ASSERT_TRUE(modules.ok()) << modules.status();
+  CompoundHistoryRewriter rewriter("", (*modules)->GetDictionary(),
+                                  (*modules)->GetUserDictionary());
+  const auto request = RequestForTest(true);
+  struct Example {
+    std::string reading, stem, ending, a, b;
+  };
+  const Example cases[] = {
+      {"じゆう", "自由", "か", "化", "か"},
+      {"こうりつ", "効率", "か", "化", "か"},
+      {"じどう", "自動", "か", "化", "か"},
+      {"ひつよう", "必要", "か", "化", "か"},
+      {"せいさく", "制作", "し", "誌", "し"},
+      {"かいはつ", "開発", "しゃ", "者", "社"},
+      {"けんきゅう", "研究", "しょ", "所", "書"},
+  };
+  uint64_t id = 0;
+  for (const auto& e : cases) {
+    SCOPED_TRACE(e.stem);
+    const auto learn = [&](const std::string& ending) {
+      Segments confirmed;
+      for (int i = 0; i < 2; ++i) {
+        auto* part = confirmed.push_back_segment();
+        part->set_segment_type(Segment::FIXED_VALUE);
+        part->set_key(i == 0 ? e.reading : e.ending);
+        auto* c = part->add_candidate();
+        c->key = i == 0 ? e.reading : e.ending;
+        c->value = i == 0 ? e.stem : ending;
+      }
+      confirmed.set_revert_id(++id);
+      rewriter.Finish(request, confirmed);
+    };
+    const auto check = [&](const std::string& from, const std::string& to,
+                           bool active) {
+      Segments query;
+      auto* segment = query.push_back_segment();
+      segment->set_key(e.reading + e.ending);
+      auto* first = segment->add_candidate();
+      first->key = e.reading + e.ending;
+      first->value = e.stem + from;
+      ASSERT_EQ(rewriter.Rewrite(request, &query), active);
+      EXPECT_EQ(segment->candidate(0).value, e.stem + from);
+      ASSERT_EQ(segment->candidates_size(), active ? 2 : 1);
+      if (!active) return;
+      EXPECT_EQ(segment->candidate(1).value, e.stem + to);
+      EXPECT_NE(segment->candidate(1).rid, 0);
+      EXPECT_FALSE(rewriter.Rewrite(request, &query));
+    };
+    learn(e.a);
+    check(e.a, e.b, false);
+    learn(e.b);
+    check(e.a, e.b, true);
+    check(e.b, e.a, true);
+  }
+}
 
 TEST_F(CompoundStorageTest, SaveRestoreAndClear) {
   const auto path = ConfigFileStream::GetFileName("user://compound_test.db");
