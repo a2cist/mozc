@@ -246,6 +246,8 @@ ConfigDialog::ConfigDialog()
                    compoundHistoryCheckBox, &QWidget::setEnabled);
   QObject::connect(dictionarySuggestCheckBox, &QCheckBox::toggled,
                    namePredictionCheckBox, &QWidget::setEnabled);
+  QObject::connect(dictionarySuggestCheckBox, &QCheckBox::toggled,
+                   predictionDiversityCheckBox, &QWidget::setEnabled);
 
   // Event handlers to enable 'Apply' button.
   Connect(findChildren<QPushButton*>(), SIGNAL(clicked()), this,
@@ -574,10 +576,12 @@ void ConfigDialog::ConvertFromProto(const config::Config& config) {
   SET_CHECKBOX(compoundHistoryCheckBox, custom_compound_history);
   SET_CHECKBOX(romajiTyposCheckBox, custom_romaji_typos);
   SET_CHECKBOX(namePredictionCheckBox, custom_name_prediction);
+  SET_CHECKBOX(predictionDiversityCheckBox, custom_prediction_diversity);
 
   desktopKatakanaComboBox->setEnabled(t13nConversionCheckBox->isChecked());
   compoundHistoryCheckBox->setEnabled(historySuggestCheckBox->isChecked());
   namePredictionCheckBox->setEnabled(dictionarySuggestCheckBox->isChecked());
+  predictionDiversityCheckBox->setEnabled(dictionarySuggestCheckBox->isChecked());
 
   suggestionsSizeSpinBox->setValue(
       std::clamp<int>(config.suggestions_size(), 1, 9));
@@ -680,6 +684,7 @@ void ConfigDialog::ConvertToProto(config::Config* config) const {
   GET_CHECKBOX(compoundHistoryCheckBox, custom_compound_history);
   GET_CHECKBOX(romajiTyposCheckBox, custom_romaji_typos);
   GET_CHECKBOX(namePredictionCheckBox, custom_name_prediction);
+  GET_CHECKBOX(predictionDiversityCheckBox, custom_prediction_diversity);
 
   config->set_suggestions_size(
       static_cast<uint32_t>(suggestionsSizeSpinBox->value()));

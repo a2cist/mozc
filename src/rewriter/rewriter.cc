@@ -59,6 +59,7 @@
 #include "rewriter/ivs_variants_rewriter.h"
 #include "rewriter/language_aware_rewriter.h"
 #include "rewriter/name_prediction_rewriter.h"
+#include "rewriter/prediction_diversity_rewriter.h"
 #include "rewriter/number_rewriter.h"
 #include "rewriter/remove_redundant_candidate_rewriter.h"
 #include "rewriter/single_kanji_rewriter.h"
@@ -169,6 +170,8 @@ Rewriter::Rewriter(const engine::Modules& modules) {
         dictionary, modules.GetUserDictionary()));
   }
   AddRewriter(std::make_unique<experimental::RomajiTypoRewriter>(dictionary));
+  // Reorder before inserting names, so a pair of names stays together.
+  AddRewriter(std::make_unique<experimental::PredictionDiversityRewriter>());
   AddRewriter(std::make_unique<experimental::NamePredictionRewriter>());
   AddRewriter(make_unique_from_tuples<EnvironmentalFilterRewriter>(
       data_manager.GetEmojiRewriterData()));

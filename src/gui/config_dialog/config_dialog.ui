@@ -1071,6 +1071,16 @@
              </widget>
             </item>
             <item>
+             <widget class="QCheckBox" name="predictionDiversityCheckBox">
+              <property name="text">
+               <string notr="true">似た予測が続くときに別の候補も上位に表示</string>
+              </property>
+              <property name="toolTip">
+               <string notr="true">「構成」「構成する」「構成した」と続くときに、「公正」など別の候補を3番目以降に表示します。辞書からの予測が必要です。</string>
+              </property>
+             </widget>
+            </item>
+            <item>
              <widget class="QCheckBox" name="namePredictionCheckBox">
               <property name="text">
                <string notr="true">漫画・アニメの人名を予測（試験辞書）</string>
@@ -1881,6 +1891,7 @@
   <tabstop>desktopKatakanaComboBox</tabstop>
   <tabstop>compoundHistoryCheckBox</tabstop>
   <tabstop>romajiTyposCheckBox</tabstop>
+  <tabstop>predictionDiversityCheckBox</tabstop>
   <tabstop>namePredictionCheckBox</tabstop>
   <tabstop>incognitoModeCheckBox</tabstop>
   <tabstop>presentationModeCheckBox</tabstop>

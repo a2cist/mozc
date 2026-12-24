@@ -383,6 +383,7 @@ message Config {
   optional bool custom_compound_history = 501 [default = false];
   optional bool custom_romaji_typos = 502 [default = false];
   optional bool custom_name_prediction = 503 [default = false];
+  optional bool custom_prediction_diversity = 505 [default = false];
 
   // Field 500 remains the on/off switch for existing profiles.
   enum KatakanaStrength {

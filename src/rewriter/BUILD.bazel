@@ -1552,6 +1552,7 @@ mozc_cc_library(
         ":language_aware_rewriter",
         ":merger_rewriter",
         ":name_prediction_rewriter",
+        ":prediction_diversity_rewriter",
         ":number_rewriter",
         ":remove_redundant_candidate_rewriter",
         ":romaji_typo_rewriter",
@@ -1918,6 +1919,47 @@ mozc_cc_test(
     deps = [
         ":name_prediction_rewriter",
         "//converter:segments",
+        "//protocol:config_cc_proto",
+        "//request:conversion_request",
+        "//testing:gunit_main",
+    ],
+)
+
+mozc_cc_library(
+    name = "prediction_diversity",
+    hdrs = ["prediction_diversity.h"],
+)
+
+mozc_cc_test(
+    name = "prediction_diversity_test",
+    size = "small",
+    srcs = ["prediction_diversity_test.cc"],
+    deps = [":prediction_diversity"],
+)
+
+mozc_cc_library(
+    name = "prediction_diversity_rewriter",
+    hdrs = ["prediction_diversity_rewriter.h"],
+    deps = [
+        ":prediction_diversity",
+        ":rewriter_interface",
+        "//converter:attribute",
+        "//converter:segments",
+        "//protocol:commands_cc_proto",
+        "//protocol:config_cc_proto",
+        "//request:conversion_request",
+    ],
+)
+
+mozc_cc_test(
+    name = "prediction_diversity_rewriter_test",
+    size = "small",
+    srcs = ["prediction_diversity_rewriter_test.cc"],
+    deps = [
+        ":prediction_diversity_rewriter",
+        "//converter:attribute",
+        "//converter:segments",
+        "//protocol:commands_cc_proto",
         "//protocol:config_cc_proto",
         "//request:conversion_request",
         "//testing:gunit_main",
