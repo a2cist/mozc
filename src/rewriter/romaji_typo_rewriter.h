@@ -2,6 +2,7 @@
 #define MOZC_REWRITER_ROMAJI_TYPO_REWRITER_H_
 
 #include <algorithm>
+#include <cstdint>
 #include <string>
 #include <utility>
 
@@ -33,39 +34,47 @@ class RomajiTypoRewriter final : public RewriterInterface {
         request.context().input_field_type() != commands::Context::NORMAL ||
         request.config().preedit_method() != config::Config::ROMAN ||
         !request.config().custom_roman_table().empty() ||
-        segments->conversion_segments_size() != 1) return false;
+        segments->conversion_segments_size() == 0 ||
+        segments->conversion_segments_size() > 4) return false;
+    const auto span = segments->conversion_segments_size();
     auto* segment = segments->mutable_conversion_segment(0);
-    if (segment->segment_type() != Segment::FREE ||
-        segment->candidates_size() == 0 || segment->key() != request.key())
-      return false;
-    const auto raw = request.composer().GetRawString();
-    const auto edits = RomajiEdits(raw);
-    if (edits.empty()) return false;
-    // Restrict suggestions to suspicious mixed input or a literal fallback.
-    const auto& first = segment->candidate(0);
-    if (first.value != segment->key() &&
-        !Util::ContainsScriptType(segment->key(), Util::ALPHABET)) return false;
+    const bool mixed = Util::ContainsScriptType(request.key(), Util::ALPHABET);
+    if (span > 1 && !mixed) return false;
     using A = converter::Attribute;
-    for (size_t i = 0; i < segment->candidates_size(); ++i) {
-      const auto& c = segment->candidate(i);
-      if (c.attributes & (A::USER_DICTIONARY | A::USER_HISTORY_PREDICTION |
-                          A::NO_MODIFICATION | A::PARTIALLY_KEY_CONSUMED |
-                          A::RERANKED | A::TYPING_CORRECTION)) return false;
+    std::string full_key;
+    for (size_t n = 0; n < span; ++n) {
+      const auto& part = segments->conversion_segment(n);
+      if (part.segment_type() != Segment::FREE ||
+          part.candidates_size() == 0 || part.key().empty()) return false;
+      full_key.append(part.key().data(), part.key().size());
+      for (size_t i = 0; i < part.candidates_size(); ++i) {
+        const auto& c = part.candidate(i);
+        if (c.effective_converted_segment_count() != 1 ||
+            (c.attributes & (A::USER_DICTIONARY | A::USER_HISTORY_PREDICTION |
+                             A::NO_MODIFICATION | A::PARTIALLY_KEY_CONSUMED |
+                             A::RERANKED | A::TYPING_CORRECTION))) return false;
+      }
     }
+    if (full_key != request.key() ||
+        (!mixed && segment->candidate(0).value != full_key)) return false;
+    const auto raw = request.composer().GetRawString();
+    const auto edits = RomajiEdits(raw, mixed);
+    if (edits.empty()) return false;
     dictionary::Token best;
     int best_edit = kReject;
     for (const auto& edit : edits) {
       const auto reading = japanese::RomanjiToHiragana(edit);
-      if (reading.empty() || reading == segment->key() ||
+      if (reading.empty() || reading == full_key ||
           !Util::IsScriptType(reading, Util::HIRAGANA)) continue;
-      const int cost = TypoScore(raw, edit);
-      if (cost >= kReject || cost > best_edit) continue;
+      int cost = -1;
       dictionary::InlineCallback callback;
       callback.OnToken([&](auto, auto, dictionary::Token token) {
         using Callback = dictionary::DictionaryInterface::Callback;
         if (token.key != reading || token.value.empty() ||
             token.attributes != dictionary::Token::NONE)
           return Callback::TRAVERSE_CONTINUE;
+        if (cost < 0) cost = TypoScore(raw, edit);
+        if (cost >= kReject || cost > best_edit) return Callback::TRAVERSE_DONE;
         if (cost < best_edit || token.cost < best.cost) {
           best = std::move(token);
           best_edit = cost;
@@ -79,7 +88,8 @@ class RomajiTypoRewriter final : public RewriterInterface {
       if (segment->candidate(i).value == best.value) return false;
     auto* out = segment->insert_candidate(
         static_cast<int>(std::min<size_t>(2, segment->candidates_size())));
-    out->key = std::string(segment->key());
+    out->key = full_key;
+    out->converted_segment_count = static_cast<uint32_t>(span);
     out->content_key = out->key;
     out->value = best.value;
     out->content_value = best.value;

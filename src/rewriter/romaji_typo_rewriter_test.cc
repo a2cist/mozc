@@ -58,5 +58,45 @@ TEST(RomajiTypoRewriterTest, ExplicitConversionOnly) {
               converter::Attribute::TYPING_CORRECTION);
   EXPECT_FALSE(rewriter.Rewrite(build(), &segments));
 }
+TEST(RomajiTypoRewriterTest, MultipleAdjacentKeysAcrossSegments) {
+  TestDictionary dict;
+  RomajiTypoRewriter rewriter(dict);
+  composer::Composer composer;
+  for (char key : std::string("utomstigao"))
+    composer.InsertCharacter(std::string(1, key));
+  config::Config config;
+  config.set_custom_romaji_typos(true);
+  const auto request = ConversionRequestBuilder()
+                           .SetComposer(composer)
+                           .SetConfig(config)
+                           .SetRequestType(ConversionRequest::CONVERSION)
+                           .Build();
+  const std::string reading(request.key());
+  ASSERT_EQ(reading.substr(0, 6), "うと");
+  Segments segments;
+  for (const auto& key : {reading.substr(0, 6), reading.substr(6)}) {
+    auto* part = segments.push_back_segment();
+    part->set_key(key);
+    auto* literal = part->add_candidate();
+    literal->key = key;
+    literal->value = key;
+  }
+  auto* second = segments.mutable_conversion_segment(1);
+  second->set_segment_type(Segment::FIXED_BOUNDARY);
+  EXPECT_FALSE(rewriter.Rewrite(request, &segments));
+  second->set_segment_type(Segment::FREE);
+  second->mutable_candidate(0)->attributes = converter::Attribute::USER_DICTIONARY;
+  EXPECT_FALSE(rewriter.Rewrite(request, &segments));
+  second->mutable_candidate(0)->attributes = 0;
+  ASSERT_TRUE(rewriter.Rewrite(request, &segments));
+  const auto& first = segments.conversion_segment(0);
+  ASSERT_EQ(first.candidates_size(), 2);
+  EXPECT_EQ(first.candidate(0).value, "うと");
+  EXPECT_EQ(first.candidate(1).value, "打ち間違い");
+  EXPECT_EQ(first.candidate(1).converted_segment_count, 2);
+  EXPECT_EQ(first.candidate(1).key, reading);
+  EXPECT_FALSE(rewriter.Rewrite(request, &segments));
+}
+
 }  // namespace
 }  // namespace mozc::experimental

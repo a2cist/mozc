@@ -35,7 +35,7 @@ int main() {
       ++errors;
     }
   }
-  std::cout << sizeof(cases) / sizeof(Case) << " cases, " << errors << " failures\n";
+
   using mozc::experimental::RomajiEdits;
   for (const auto raw : {"uchiamchigai", "uchimachigao", "uchimachigaii"}) {
     const auto edits = RomajiEdits(raw);
@@ -44,5 +44,19 @@ int main() {
   }
   if (!RomajiEdits("ab").empty() || !RomajiEdits("123456").empty() ||
       RomajiEdits("abcdefghijklmnoqrstuvwxy").size() > 128) ++errors;
+  const auto contains = [](std::string_view raw, std::string_view expected,
+                           bool mixed) {
+    auto edits = RomajiEdits(raw, mixed);
+    return std::find(edits.begin(), edits.end(), expected) != edits.end();
+  };
+  if (!contains("utomstigao", "utimatigai", true) ||
+      !contains("utomstigai", "utimatigai", true) ||
+      contains("utomstigao", "utimatigai", false) ||
+      !contains("utimtigai", "utimatigai", true) ||
+      !contains("kakikomikstao", "kakikomikatai", true) ||
+      RomajiEdits("ssssssssssssssssssssssss", true).size() > 128) {
+    ++errors;
+  }
+  std::cout << "Score and edit generator failures: " << errors << '\n';
   return errors != 0;
 }
