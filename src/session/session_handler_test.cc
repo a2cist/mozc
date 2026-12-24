@@ -197,6 +197,69 @@ class SessionHandlerTest : public SessionHandlerTestBase {
     return *std::move(engine);
   }
 
+  void CheckTypoCommit(const std::string& raw) {
+    SCOPED_TRACE(raw);
+    config::Config config;
+    config::ConfigHandler::GetDefaultConfig(&config);
+    config.set_custom_romaji_typos(true);
+    config.set_preedit_method(config::Config::ROMAN);
+    config.set_use_history_suggest(false);
+    config::ConfigHandler::SetConfig(config);
+
+    auto data = DataManager::CreateFromFile(oss_request_.file_path(),
+                                            oss_request_.magic_number());
+    ASSERT_TRUE(data.ok()) << data.status();
+    auto engine = Engine::CreateEngine(std::move(data).value());
+    ASSERT_TRUE(engine.ok()) << engine.status();
+    SessionHandler handler(std::move(engine).value());
+    uint64_t id = 0;
+    ASSERT_TRUE(CreateSession(handler, &id));
+
+    commands::Command command;
+    auto key = [&]() {
+      command.Clear();
+      auto* input = command.mutable_input();
+      input->set_id(id);
+      input->set_type(commands::Input::SEND_KEY);
+      return input->mutable_key();
+    };
+    key()->set_special_key(commands::KeyEvent::ON);
+    ASSERT_TRUE(handler.EvalCommand(&command));
+    for (char c : raw) {
+      key()->set_key_code(c);
+      ASSERT_TRUE(handler.EvalCommand(&command));
+      ASSERT_FALSE(command.output().has_result());
+    }
+    ASSERT_TRUE(command.output().has_preedit());
+    key()->set_special_key(commands::KeyEvent::SPACE);
+    ASSERT_TRUE(handler.EvalCommand(&command));
+    ASSERT_FALSE(command.output().has_result());
+
+    const auto& words = command.output().all_candidate_words();
+    int selected = -1;
+    for (int i = 0; i < words.candidates_size(); ++i) {
+      const auto& word = words.candidates(i);
+      if (word.value() != "打ち間違い") continue;
+      ASSERT_EQ(selected, -1);
+      EXPECT_GT(i, 0);
+      EXPECT_LT(i, 3);
+      ASSERT_TRUE(word.has_id());
+      selected = word.id();
+    }
+    ASSERT_GE(selected, 0) << words.candidates_size();
+    command.Clear();
+    auto* input = command.mutable_input();
+    input->set_id(id);
+    input->set_type(commands::Input::SEND_COMMAND);
+    auto* submit = input->mutable_command();
+    submit->set_type(commands::SessionCommand::SUBMIT_CANDIDATE);
+    submit->set_id(selected);
+    ASSERT_TRUE(handler.EvalCommand(&command));
+    EXPECT_EQ(command.output().result().value(), "打ち間違い");
+    EXPECT_FALSE(command.output().has_preedit());
+    EXPECT_TRUE(DeleteSession(handler, id));
+  }
+
   std::unique_ptr<SessionHandler> handler_;
 
   std::string mock_version_;
@@ -264,6 +327,14 @@ TEST_F(SessionHandlerTest, MaxSessionSizeTest) {
     // the oldest id no longer exists
     EXPECT_FALSE(IsGoodSession(handler, oldest_id));
   }
+}
+
+TEST_F(SessionHandlerTest, OssTransposedRomajiCommit) {
+  CheckTypoCommit("uchiamchigai");
+}
+
+TEST_F(SessionHandlerTest, OssMixedAdjacentRomajiCommit) {
+  CheckTypoCommit("utomstigao");
 }
 
 // Real desktop key events, a clean test profile and no handcrafted segment.
