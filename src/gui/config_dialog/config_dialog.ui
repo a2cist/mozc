@@ -1024,6 +1024,55 @@
           </widget>
          </item>
          <item>
+          <widget class="QGroupBox" name="customImeGroup">
+           <property name="title">
+            <string notr="true">独自の変換・予測機能</string>
+           </property>
+           <layout class="QVBoxLayout" name="customImeLayout">
+            <item>
+             <widget class="QCheckBox" name="desktopKatakanaCheckBox">
+              <property name="text">
+               <string notr="true">未知語のカタカナ候補を上位に表示</string>
+              </property>
+              <property name="toolTip">
+               <string notr="true">文字種変換が有効なとき、ひらがなで入力した未知語のカタカナ表記を優先します。</string>
+              </property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QCheckBox" name="compoundHistoryCheckBox">
+              <property name="text">
+               <string notr="true">同じ読みの表記をセットで学習</string>
+              </property>
+              <property name="toolTip">
+               <string notr="true">「自由化」と「自由か」のように、両方を確定した組み合わせを保存します。入力履歴の利用が必要です。</string>
+              </property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QCheckBox" name="romajiTyposCheckBox">
+              <property name="text">
+               <string notr="true">ローマ字の打ち間違いを変換候補に追加</string>
+              </property>
+              <property name="toolTip">
+               <string notr="true">隣のキーや打鍵順の間違いを補正します。自動確定はしません。</string>
+              </property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QCheckBox" name="namePredictionCheckBox">
+              <property name="text">
+               <string notr="true">漫画・アニメの人名を予測（試験辞書）</string>
+              </property>
+              <property name="toolTip">
+               <string notr="true">読みを4文字以上入力すると、辞書に登録された名前を予測します。</string>
+              </property>
+             </widget>
+            </item>
+           </layout>
+          </widget>
+         </item>
+         <item>
           <spacer name="verticalSpacer_3">
            <property name="orientation">
             <enum>Qt::Orientation::Vertical</enum>
@@ -1818,6 +1867,10 @@
   <tabstop>dictionarySuggestCheckBox</tabstop>
   <tabstop>realtimeConversionCheckBox</tabstop>
   <tabstop>suggestionsSizeSpinBox</tabstop>
+  <tabstop>desktopKatakanaCheckBox</tabstop>
+  <tabstop>compoundHistoryCheckBox</tabstop>
+  <tabstop>romajiTyposCheckBox</tabstop>
+  <tabstop>namePredictionCheckBox</tabstop>
   <tabstop>incognitoModeCheckBox</tabstop>
   <tabstop>presentationModeCheckBox</tabstop>
   <tabstop>usageStatsCheckBox</tabstop>

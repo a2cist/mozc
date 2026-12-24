@@ -240,6 +240,13 @@ ConfigDialog::ConfigDialog()
   QObject::connect(launchAdministrationDialogButtonForUsageStats,
                    SIGNAL(clicked()), this, SLOT(LaunchAdministrationDialog()));
 
+  QObject::connect(t13nConversionCheckBox, &QCheckBox::toggled,
+                   desktopKatakanaCheckBox, &QWidget::setEnabled);
+  QObject::connect(historySuggestCheckBox, &QCheckBox::toggled,
+                   compoundHistoryCheckBox, &QWidget::setEnabled);
+  QObject::connect(dictionarySuggestCheckBox, &QCheckBox::toggled,
+                   namePredictionCheckBox, &QWidget::setEnabled);
+
   // Event handlers to enable 'Apply' button.
   Connect(findChildren<QPushButton*>(), SIGNAL(clicked()), this,
           SLOT(EnableApplyButton()));
@@ -560,6 +567,14 @@ void ConfigDialog::ConvertFromProto(const config::Config& config) {
   SET_CHECKBOX(historySuggestCheckBox, use_history_suggest);
   SET_CHECKBOX(dictionarySuggestCheckBox, use_dictionary_suggest);
   SET_CHECKBOX(realtimeConversionCheckBox, use_realtime_conversion);
+  SET_CHECKBOX(desktopKatakanaCheckBox, custom_desktop_katakana_promotion);
+  SET_CHECKBOX(compoundHistoryCheckBox, custom_compound_history);
+  SET_CHECKBOX(romajiTyposCheckBox, custom_romaji_typos);
+  SET_CHECKBOX(namePredictionCheckBox, custom_name_prediction);
+
+  desktopKatakanaCheckBox->setEnabled(t13nConversionCheckBox->isChecked());
+  compoundHistoryCheckBox->setEnabled(historySuggestCheckBox->isChecked());
+  namePredictionCheckBox->setEnabled(dictionarySuggestCheckBox->isChecked());
 
   suggestionsSizeSpinBox->setValue(
       std::clamp<int>(config.suggestions_size(), 1, 9));
@@ -653,6 +668,10 @@ void ConfigDialog::ConvertToProto(config::Config* config) const {
   GET_CHECKBOX(historySuggestCheckBox, use_history_suggest);
   GET_CHECKBOX(dictionarySuggestCheckBox, use_dictionary_suggest);
   GET_CHECKBOX(realtimeConversionCheckBox, use_realtime_conversion);
+  GET_CHECKBOX(desktopKatakanaCheckBox, custom_desktop_katakana_promotion);
+  GET_CHECKBOX(compoundHistoryCheckBox, custom_compound_history);
+  GET_CHECKBOX(romajiTyposCheckBox, custom_romaji_typos);
+  GET_CHECKBOX(namePredictionCheckBox, custom_name_prediction);
 
   config->set_suggestions_size(
       static_cast<uint32_t>(suggestionsSizeSpinBox->value()));
