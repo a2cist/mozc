@@ -1772,3 +1772,15 @@ mozc_cc_test(
         "//testing:gunit_main",
     ],
 )
+
+mozc_cc_library(
+    name = "compound_history",
+    hdrs = ["compound_history.h"],
+)
+
+mozc_cc_test(
+    name = "compound_history_test",
+    size = "small",
+    srcs = ["compound_history_test.cc"],
+    deps = [":compound_history"],
+)
