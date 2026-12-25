@@ -197,13 +197,17 @@ class SessionHandlerTest : public SessionHandlerTestBase {
     return *std::move(engine);
   }
 
-  void CheckTypoCommit(const std::string& raw) {
+  void CheckTypoCommit(const std::string& raw, bool combined = false) {
     SCOPED_TRACE(raw);
     config::Config config;
     config::ConfigHandler::GetDefaultConfig(&config);
     config.set_custom_romaji_typos(true);
     config.set_preedit_method(config::Config::ROMAN);
-    config.set_use_history_suggest(false);
+    config.set_use_history_suggest(combined);
+    config.set_custom_compound_history(combined);
+    config.set_custom_desktop_katakana_promotion(combined);
+    config.set_custom_prediction_diversity(combined);
+    config.set_custom_name_prediction(false);
     config::ConfigHandler::SetConfig(config);
 
     auto data = DataManager::CreateFromFile(oss_request_.file_path(),
@@ -335,6 +339,14 @@ TEST_F(SessionHandlerTest, OssTransposedRomajiCommit) {
 
 TEST_F(SessionHandlerTest, OssMixedAdjacentRomajiCommit) {
   CheckTypoCommit("utomstigao");
+}
+
+TEST_F(SessionHandlerTest, OssCombinedFeaturesTransposedRomajiCommit) {
+  CheckTypoCommit("uchiamchigai", true);
+}
+
+TEST_F(SessionHandlerTest, OssCombinedFeaturesMixedRomajiCommit) {
+  CheckTypoCommit("utomstigao", true);
 }
 
 // Real desktop key events, a clean test profile and no handcrafted segment.

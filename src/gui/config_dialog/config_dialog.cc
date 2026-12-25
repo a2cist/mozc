@@ -103,6 +103,9 @@ ConfigDialog::ConfigDialog()
       initial_use_keyboard_to_change_preedit_method_(false),
       initial_use_mode_indicator_(true) {
   setupUi(this);
+  // The small name dictionary remains available for development tests only.
+  // Hide its control until the large-scale dictionary work is ready.
+  namePredictionCheckBox->hide();
   setStyleSheet(QString::fromUtf8(kQss.data(), kQss.size()));
 
   // Remove the context help button (question mark button) from the window.
