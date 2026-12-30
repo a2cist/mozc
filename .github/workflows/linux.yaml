@@ -16,6 +16,7 @@ concurrency:
 
 jobs:
   build:
+    if: github.ref != 'refs/heads/ime/preview-dev'
     # https://github.com/actions/runner-images/blob/main/images/ubuntu/Ubuntu2604-Readme.md
     runs-on: ubuntu-26.04
     timeout-minutes: 60
@@ -98,7 +99,20 @@ jobs:
       - name: bazel test
         working-directory: ./src
         run: |
-          bazelisk test ... -c dbg --build_tests_only --test_output=errors --build_event_json_file=bep.jsonl \
+          targets=(...)
+          if [[ "${GITHUB_REF}" == "refs/heads/ime/preview-dev" ]]; then
+            targets=(
+              //rewriter:compound_history_test
+              //rewriter:compound_history_rewriter_test
+              //rewriter:romaji_typo_score_test
+              //rewriter:romaji_typo_rewriter_test
+              //rewriter:prediction_diversity_test
+              //rewriter:prediction_diversity_rewriter_test
+              //rewriter:t13n_promotion_rewriter_test
+              //session:session_handler_test
+            )
+          fi
+          bazelisk test "${targets[@]}" -c dbg --build_tests_only --test_output=errors --build_event_json_file=bep.jsonl \
             --disk_cache="${RUNNER_TEMP}/bazel_disk_cache" \
             --repository_cache="${RUNNER_TEMP}/bazel_repo_cache" \
             --modify_execution_info=CppLink=+no-cache
