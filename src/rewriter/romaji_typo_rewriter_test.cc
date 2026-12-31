@@ -123,6 +123,7 @@ TEST(RomajiTypoRewriterTest, SuggestionWithLiteralTop) {
                              .SetConfig(config)
                              .SetRequestType(type)
                              .Build();
+    ASSERT_EQ(request.key(), composer.GetQueryForConversion());
     Segments segments;
     auto* segment = segments.push_back_segment();
     segment->set_key(request.key());
@@ -134,6 +135,39 @@ TEST(RomajiTypoRewriterTest, SuggestionWithLiteralTop) {
     EXPECT_EQ(segment->candidate(1).value, "打ち間違い");
     EXPECT_TRUE(segment->candidate(1).attributes &
                 converter::Attribute::NO_LEARNING);
+    EXPECT_EQ(segment->candidate(0).value, request.key());
+    EXPECT_EQ(segment->candidate(1).key, request.key());
+
+    // Even a mixed preedit is not repaired if it has multiple segments.
+    const std::string reading(request.key());
+    ASSERT_GT(reading.size(), 6);
+    Segments split;
+    for (const auto& key : {reading.substr(0, 6), reading.substr(6)}) {
+      auto* part = split.push_back_segment();
+      part->set_key(key);
+      auto* candidate = part->add_candidate();
+      candidate->key = key;
+      candidate->value = key;
+    }
+    EXPECT_FALSE(rewriter.Rewrite(request, &split));
+    EXPECT_EQ(split.conversion_segment(0).candidates_size(), 1);
+
+    // The complete raw input must not be used to repair only a prefix.
+    const std::string prefix = reading.substr(0, 6);
+    const auto shortened = ConversionRequestBuilder()
+                               .SetComposer(composer)
+                               .SetConfig(config)
+                               .SetRequestType(type)
+                               .SetKey(prefix)
+                               .Build();
+    Segments partial;
+    auto* part = partial.push_back_segment();
+    part->set_key(prefix);
+    auto* candidate = part->add_candidate();
+    candidate->key = prefix;
+    candidate->value = prefix;
+    EXPECT_FALSE(rewriter.Rewrite(shortened, &partial));
+    EXPECT_EQ(part->candidates_size(), 1);
   }
   // A predicted completion on top never triggers a correction.
   const auto request = ConversionRequestBuilder()
@@ -146,7 +180,33 @@ TEST(RomajiTypoRewriterTest, SuggestionWithLiteralTop) {
   segment->set_key(request.key());
   auto* predicted = segment->add_candidate();
   predicted->key = std::string(request.key());
-  predicted->value = "打ち間違い";
+  predicted->value = "打ち間違いを";
+  EXPECT_FALSE(rewriter.Rewrite(request, &segments));
+  EXPECT_EQ(segment->candidates_size(), 1);
+}
+
+TEST(RomajiTypoRewriterTest, SuggestionPreservesPureLatinInput) {
+  TestDictionary dict;
+  RomajiTypoRewriter rewriter(dict);
+  composer::Composer composer;
+  ASSERT_NO_FATAL_FAILURE(ConfigureRomaji(composer));
+  composer.SetInputMode(transliteration::HALF_ASCII);
+  for (char c : std::string("uchiamchigai"))
+    composer.InsertCharacter(std::string(1, c));
+  config::Config config;
+  config.set_custom_romaji_typos(true);
+  const auto request = ConversionRequestBuilder()
+                           .SetComposer(composer)
+                           .SetConfig(config)
+                           .SetRequestType(ConversionRequest::SUGGESTION)
+                           .Build();
+  ASSERT_EQ(request.key(), "uchiamchigai");
+  Segments segments;
+  auto* segment = segments.push_back_segment();
+  segment->set_key(request.key());
+  auto* literal = segment->add_candidate();
+  literal->key = std::string(request.key());
+  literal->value = literal->key;
   EXPECT_FALSE(rewriter.Rewrite(request, &segments));
   EXPECT_EQ(segment->candidates_size(), 1);
 }

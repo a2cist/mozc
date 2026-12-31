@@ -52,8 +52,16 @@ class RomajiTypoRewriter final : public RewriterInterface {
     auto* segment = segments->mutable_conversion_segment(0);
     const bool mixed = Util::ContainsScriptType(request.key(), Util::ALPHABET);
     if (span > 1 && !mixed) return false;
-    // Multi-segment (mixed) repair is explicit-conversion only.
-    if (mixed && request.request_type() != ConversionRequest::CONVERSION) {
+    const bool predicting =
+        request.request_type() != ConversionRequest::CONVERSION;
+    // A single literal Japanese preedit may contain a stray Latin key.
+    // Allow that in suggestions, but never repair a shortened prediction
+    // key, a partial composition, pure Latin input, or multiple segments.
+    if (predicting &&
+        (span != 1 ||
+         request.key() != request.composer().GetQueryForConversion() ||
+         request.composer().GetCursor() != request.composer().GetLength() ||
+         (mixed && !Util::ContainsScriptType(request.key(), Util::HIRAGANA)))) {
       return false;
     }
     using A = converter::Attribute;
@@ -86,12 +94,13 @@ class RomajiTypoRewriter final : public RewriterInterface {
       }
     }
     if (full_key != request.key() ||
-        (!mixed && segment->candidate(0).value != full_key)) return false;
+        ((!mixed || predicting) && segment->candidate(0).value != full_key)) {
+      return false;
+    }
     const auto raw = request.composer().GetRawString();
     // Suggestion runs per keystroke; keep its search shorter than the
     // explicit-conversion search.
-    if (request.request_type() != ConversionRequest::CONVERSION &&
-        raw.size() > 16) {
+    if (predicting && raw.size() > 16) {
       return false;
     }
     const auto edits = RomajiEdits(raw, mixed);
