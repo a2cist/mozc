@@ -16,7 +16,7 @@ concurrency:
 
 jobs:
   build:
-    if: github.ref != 'refs/heads/ime/preview-dev'
+    if: (github.head_ref || github.ref_name) != 'ime/preview-dev'
     # https://github.com/actions/runner-images/blob/main/images/ubuntu/Ubuntu2604-Readme.md
     runs-on: ubuntu-26.04
     timeout-minutes: 60
@@ -100,7 +100,7 @@ jobs:
         working-directory: ./src
         run: |
           targets=(...)
-          if [[ "${GITHUB_REF}" == "refs/heads/ime/preview-dev" ]]; then
+          if [[ "${GITHUB_HEAD_REF:-${GITHUB_REF_NAME}}" == "ime/preview-dev" ]]; then
             targets=(
               //rewriter:compound_history_test
               //rewriter:compound_history_rewriter_test
