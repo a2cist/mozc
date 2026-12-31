@@ -1,0 +1,87 @@
+name: Preview installer smoke
+on:
+  push:
+    branches:
+      - ime/installer-smoke
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  install_uninstall:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    env:
+      ARTIFACT_ID: '18328275404'
+      EXPECTED_ZIP: '68521361f2817789f97271703d349b93c6a5e88e14b0fe840ad098ad5e0d9edd'
+      EXPECTED_MSI: 'e6785ea8ca1d729122854d3dd6d69607c982b56014fe4e122112c088be8cf674'
+      PRODUCT_CODE: '{2AF55FD5-C5B4-4552-B2FE-1E082112C851}'
+    steps:
+      - name: Download and verify exact preview artifact
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $zip = Join-Path $env:RUNNER_TEMP 'preview.zip'
+          $dir = Join-Path $env:RUNNER_TEMP 'preview-msi'
+          $uri = "https://api.github.com/repos/$env:GITHUB_REPOSITORY/actions/artifacts/$env:ARTIFACT_ID/zip"
+          Invoke-WebRequest -Uri $uri -Headers @{Authorization="Bearer $env:GH_TOKEN"; Accept='application/vnd.github+json'} -OutFile $zip
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne $env:EXPECTED_ZIP) { throw 'Artifact ZIP SHA-256 mismatch' }
+          Expand-Archive -Path $zip -DestinationPath $dir
+          $msi = Join-Path $dir 'Mozc64.msi'
+          if ((Get-FileHash $msi -Algorithm SHA256).Hash -ne $env:EXPECTED_MSI) { throw 'MSI SHA-256 mismatch' }
+          Write-Host "MSI signature status: $((Get-AuthenticodeSignature $msi).Status)"
+          Write-Host 'Exact preview ZIP and MSI hashes verified.'
+      - name: Install and uninstall in disposable runner
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = Join-Path $env:RUNNER_TEMP 'preview-msi'
+          $msi = Join-Path $dir 'Mozc64.msi'
+          $installLog = Join-Path $dir 'install.log'
+          $uninstallLog = Join-Path $dir 'uninstall.log'
+          $uninstallKey = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\$env:PRODUCT_CODE"
+          $uninstallKey32 = "HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\$env:PRODUCT_CODE"
+          $tip = 'HKLM:\SOFTWARE\Classes\CLSID\{10A67BC8-22FA-4A59-90DC-2546652C56BF}\InprocServer32'
+          $googleTip = 'HKLM:\SOFTWARE\Classes\CLSID\{D5A86FD5-5308-47EA-AD16-9C4EB160EC3C}\InprocServer32'
+          function Test-Product { (Test-Path $uninstallKey) -or (Test-Path $uninstallKey32) }
+          function Run-Msi([string]$op, [string]$target, [string]$log) {
+            $args = "$op `"$target`" /qn /norestart /L*v `"$log`""
+            $p = Start-Process -FilePath 'msiexec.exe' -ArgumentList $args -Wait -PassThru
+            Write-Host "msiexec $op exit: $($p.ExitCode)"
+            if ($p.ExitCode -notin @(0, 3010)) {
+              if (Test-Path $log) { Get-Content $log -Tail 40 }
+              throw "msiexec $op failed: $($p.ExitCode)"
+            }
+            if ($p.ExitCode -eq 3010) { Write-Warning 'Reboot required; reboot behavior remains unverified.' }
+            return $p.ExitCode
+          }
+          if ((Test-Product) -or (Test-Path $tip) -or (Get-Service -Name MozcCacheService -ErrorAction SilentlyContinue)) {
+            throw 'Runner already has Mozc; refusing to modify existing install.'
+          }
+          $googleBefore = Test-Path $googleTip
+          try {
+            $installExit = Run-Msi '/i' $msi $installLog
+            if (-not (Test-Product)) { throw 'MSI registration not found' }
+            if (-not (Test-Path $tip)) { throw 'Mozc TSF 64-bit registration not found' }
+            $tipDll = (Get-Item $tip).GetValue('')
+            if (-not (Test-Path $tipDll -PathType Leaf)) { throw 'Registered TIP DLL is missing' }
+            $service = Get-Service -Name MozcCacheService -ErrorAction Stop
+            Write-Host "Mozc service: $($service.Status)"
+            if ((Test-Path $googleTip) -ne $googleBefore) { throw 'Unexpected change to Google TIP registration' }
+            Write-Host 'MSI registration, TIP file and service confirmed.'
+          } finally {
+            if (Test-Product) {
+              $uninstallExit = Run-Msi '/x' $env:PRODUCT_CODE $uninstallLog
+              if (Test-Product) { throw 'MSI registration remains after uninstall' }
+              if ($uninstallExit -eq 0) {
+                if (Test-Path $tip) { throw 'TIP registration remains after uninstall' }
+                if (Get-Service -Name MozcCacheService -ErrorAction SilentlyContinue) { throw 'Mozc service remains after uninstall' }
+              } else {
+                Write-Warning 'TIP/service cleanup after reboot not verified.'
+              }
+            }
+            if ((Test-Path $googleTip) -ne $googleBefore) { throw 'Unexpected change to Google TIP registration after uninstall' }
+          }
+          Write-Host 'Disposable Windows Server runner smoke completed. No Windows 11 UI or Google IME coexistence test was performed.'
