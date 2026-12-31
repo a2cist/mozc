@@ -107,6 +107,50 @@ TEST(RomajiTypoRewriterTest, ExplicitConversionOnly) {
               converter::Attribute::TYPING_CORRECTION);
   EXPECT_FALSE(rewriter.Rewrite(build(), &segments));
 }
+TEST(RomajiTypoRewriterTest, SuggestionWithLiteralTop) {
+  TestDictionary dict;
+  RomajiTypoRewriter rewriter(dict);
+  composer::Composer composer;
+  ASSERT_NO_FATAL_FAILURE(ConfigureRomaji(composer));
+  for (char c : std::string("uchiamchigai"))
+    composer.InsertCharacter(std::string(1, c));
+  config::Config config;
+  config.set_custom_romaji_typos(true);
+  for (const auto type : {ConversionRequest::SUGGESTION,
+                          ConversionRequest::PREDICTION}) {
+    const auto request = ConversionRequestBuilder()
+                             .SetComposer(composer)
+                             .SetConfig(config)
+                             .SetRequestType(type)
+                             .Build();
+    Segments segments;
+    auto* segment = segments.push_back_segment();
+    segment->set_key(request.key());
+    auto* literal = segment->add_candidate();
+    literal->key = std::string(request.key());
+    literal->value = literal->key;
+    ASSERT_TRUE(rewriter.Rewrite(request, &segments));
+    ASSERT_EQ(segment->candidates_size(), 2);
+    EXPECT_EQ(segment->candidate(1).value, "打ち間違い");
+    EXPECT_TRUE(segment->candidate(1).attributes &
+                converter::Attribute::NO_LEARNING);
+  }
+  // A predicted completion on top never triggers a correction.
+  const auto request = ConversionRequestBuilder()
+                           .SetComposer(composer)
+                           .SetConfig(config)
+                           .SetRequestType(ConversionRequest::SUGGESTION)
+                           .Build();
+  Segments segments;
+  auto* segment = segments.push_back_segment();
+  segment->set_key(request.key());
+  auto* predicted = segment->add_candidate();
+  predicted->key = std::string(request.key());
+  predicted->value = "打ち間違い";
+  EXPECT_FALSE(rewriter.Rewrite(request, &segments));
+  EXPECT_EQ(segment->candidates_size(), 1);
+}
+
 TEST(RomajiTypoRewriterTest, MultipleAdjacentKeysAcrossSegments) {
   TestDictionary dict;
   RomajiTypoRewriter rewriter(dict);

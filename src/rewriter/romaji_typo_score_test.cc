@@ -46,7 +46,7 @@ int main() {
       ++errors;
   }
   if (!RomajiEdits("ab").empty() || !RomajiEdits("123456").empty() ||
-      RomajiEdits("abcdefghijklmnoqrstuvwxy").size() > 128) ++errors;
+      RomajiEdits("abcdefghijklmnoqrstuvwxy").size() > 192) ++errors;
   const auto contains = [](std::string_view raw, std::string_view expected,
                            bool mixed) {
     auto edits = RomajiEdits(raw, mixed);
@@ -57,8 +57,22 @@ int main() {
       contains("utomstigao", "utimatigai", false) ||
       !contains("utimtigai", "utimatigai", true) ||
       !contains("kakikomikstao", "kakikomikatai", true) ||
-      RomajiEdits("ssssssssssssssssssssssss", true).size() > 128) {
+      RomajiEdits("ssssssssssssssssssssssss", true).size() > 192) {
     ++errors;
+  }
+  // Adjacent-key replacement near the start of a long input must
+  // survive the cap (generation order used to drop it), and edits are
+  // returned in ascending score order for early exit in the caller.
+  if (!contains("ahinkansennoyakusoku", "shinkansennoyakusoku", true))
+    ++errors;
+  {
+    const auto edits = RomajiEdits("utomstigao", true);
+    int previous = 0;
+    for (const auto& edit : edits) {
+      const int score = TypoScore("utomstigao", edit);
+      if (score < previous || score >= kReject) ++errors;
+      previous = score;
+    }
   }
   // Single-error recall at the spelling stage. Freeze the case counts so
   // accidentally dropping keyboard neighbors cannot silently shrink the test.

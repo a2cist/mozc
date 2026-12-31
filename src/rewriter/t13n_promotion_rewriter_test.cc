@@ -295,14 +295,66 @@ TEST_F(T13nPromotionRewriterTest, DesktopPromotionPreservesHistory) {
   EXPECT_EQ(segment->candidates_size(), 1);
 }
 
-TEST_F(T13nPromotionRewriterTest, DesktopPromotionSkipsMultipleSegments) {
+Segment* MakeDesktopUnknownFragment(Segments* segments, const char* key,
+                                    const char* katakana_value) {
+  Segment* segment = segments->push_back_segment();
+  segment->set_key(key);
+  AddCandidateWithValue(key, segment);
+  auto* meta = segment->mutable_meta_candidates();
+  meta->resize(transliteration::NUM_T13N_TYPES);
+  auto& katakana = meta->at(transliteration::FULL_KATAKANA);
+  katakana.key = key;
+  katakana.content_key = key;
+  katakana.value = katakana_value;
+  katakana.content_value = katakana_value;
+  return segment;
+}
+
+// An unknown word split into two fragments gets a joined katakana
+// candidate; a known candidate in either fragment blocks it.
+TEST_F(T13nPromotionRewriterTest, DesktopPromotionJoinedFragments) {
+  const T13nPromotionRewriter rewriter;
+  const ConversionRequest enabled = CreateDesktopPromotionRequest();
+  Segments segments;
+  MakeDesktopUnknownFragment(&segments, "ぐらん", "グラン");
+  MakeDesktopUnknownFragment(&segments, "ぜる", "ゼル");
+  ASSERT_TRUE(rewriter.Rewrite(enabled, &segments));
+  const Segment& first = segments.conversion_segment(0);
+  ASSERT_EQ(first.candidates_size(), 2);
+  EXPECT_EQ(first.candidate(0).value, "ぐらん");
+  EXPECT_EQ(first.candidate(1).value, "グランゼル");
+  EXPECT_EQ(first.candidate(1).key, "ぐらんぜる");
+  EXPECT_EQ(first.candidate(1).converted_segment_count, 2);
+  EXPECT_FALSE(rewriter.Rewrite(enabled, &segments));
+
+  Segments known;
+  MakeDesktopUnknownFragment(&known, "ぐらん", "グラン");
+  Segment* second = MakeDesktopUnknownFragment(&known, "ぜる", "ゼル");
+  AddCandidateWithValue("出る", second);
+  EXPECT_FALSE(rewriter.Rewrite(enabled, &known));
+  EXPECT_EQ(known.conversion_segment(0).candidates_size(), 1);
+
+  // Three segments are a sentence, not a split word.
+  Segments sentence;
+  MakeDesktopUnknownFragment(&sentence, "ぐらん", "グラン");
+  MakeDesktopUnknownFragment(&sentence, "ぜる", "ゼル");
+  MakeDesktopUnknownFragment(&sentence, "です", "デス");
+  EXPECT_FALSE(rewriter.Rewrite(enabled, &sentence));
+}
+
+// A protected candidate far down the list no longer blocks promotion.
+TEST_F(T13nPromotionRewriterTest, DesktopPromotionIgnoresDeepProtected) {
   const T13nPromotionRewriter rewriter;
   Segments segments;
-  MakeDesktopUnknownSegment(&segments);
-  MakeDesktopUnknownSegment(&segments);
+  Segment* segment = MakeDesktopUnknownSegment(&segments);
+  AddCandidateWithValue("ぐらんぜる", segment);
+  AddCandidateWithValue("ぐらんぜる", segment);
+  AddCandidateWithValue("ぐらんぜる", segment);
+  segment->mutable_candidate(3)->attributes =
+      converter::Attribute::USER_DICTIONARY;
   const ConversionRequest enabled = CreateDesktopPromotionRequest();
-  EXPECT_FALSE(rewriter.Rewrite(enabled, &segments));
-  EXPECT_EQ(segments.conversion_segment(0).candidates_size(), 1);
+  ASSERT_TRUE(rewriter.Rewrite(enabled, &segments));
+  EXPECT_EQ(GetCandidateIndexByValue("グランゼル", *segment), 1);
 }
 
 TEST_F(T13nPromotionRewriterTest, DesktopPromotionMovesExistingCandidate) {

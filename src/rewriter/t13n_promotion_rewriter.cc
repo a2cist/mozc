@@ -32,6 +32,8 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <string>
+#include <utility>
 
 #include "absl/container/flat_hash_set.h"
 #include "absl/strings/string_view.h"
@@ -235,12 +237,14 @@ bool MaybePromoteDesktopKatakana(const ConversionRequest& request,
       first.effective_converted_segment_count() != 1) {
     return false;
   }
-  for (size_t i = 0; i < segment->candidates_size(); ++i) {
+  for (size_t i = 0; i < segment->candidates_size() && i < 3; ++i) {
     const auto& candidate = segment->candidate(i);
+    // Only the positions promotion would disturb are protected; a
+    // protected candidate far down the list must not block it.
     if (candidate.attributes & kProtected) {
       return false;
     }
-    if (i < 3 && candidate.value != key && candidate.value != katakana.value) {
+    if (candidate.value != key && candidate.value != katakana.value) {
       return false;
     }
   }
@@ -250,13 +254,108 @@ bool MaybePromoteDesktopKatakana(const ConversionRequest& request,
       continue;
     }
     if (i <= 1 || candidate.key != key ||
-        candidate.effective_converted_segment_count() != 1) {
+        candidate.effective_converted_segment_count() != 1 ||
+        (candidate.attributes & kProtected)) {
       return false;
     }
     segment->move_candidate(i, 1);
     return true;
   }
   *segment->insert_candidate(1) = katakana;
+  return true;
+}
+
+// An unknown word is sometimes split into two segments (ぐらん+ぜる),
+// neither fragment long enough on its own. When both fragments look
+// unknown by the same conservative test as the single-segment path,
+// offer the joined katakana form as a two-segment candidate. A known
+// word or protected candidate near the top of either fragment blocks
+// this, so ordinary two-segment sentences are untouched.
+bool MaybePromoteDesktopKatakanaJoined(const ConversionRequest& request,
+                                       Segments* segments) {
+  if (!request.config().custom_desktop_katakana_promotion() ||
+      !request.config().use_t13n_conversion() ||
+      request.request_type() == ConversionRequest::PARTIAL_PREDICTION ||
+      request.request_type() == ConversionRequest::PARTIAL_SUGGESTION ||
+      IsLatinInputMode(request) ||
+      segments->conversion_segments_size() != 2) {
+    return false;
+  }
+  size_t minimum = 4;
+  switch (request.config().custom_katakana_strength()) {
+    case config::Config::KATAKANA_WEAK:
+      minimum = 5;
+      break;
+    case config::Config::KATAKANA_STRONG:
+      minimum = 3;
+      break;
+    default:
+      break;
+  }
+  constexpr uint32_t kProtected =
+      converter::Attribute::USER_HISTORY_PREDICTION |
+      converter::Attribute::USER_SEGMENT_HISTORY_REWRITER |
+      converter::Attribute::RERANKED | converter::Attribute::USER_DICTIONARY |
+      converter::Attribute::PARTIALLY_KEY_CONSUMED |
+      converter::Attribute::NO_MODIFICATION;
+  std::string reading;
+  std::string katakana_value;
+  size_t length = 0;
+  for (size_t n = 0; n < 2; ++n) {
+    const Segment& segment = segments->conversion_segment(n);
+    if (segment.segment_type() != Segment::FREE ||
+        segment.candidates_size() == 0 ||
+        segment.meta_candidates_size() <= transliteration::FULL_KATAKANA ||
+        !Util::IsScriptType(segment.key(), Util::HIRAGANA)) {
+      return false;
+    }
+    const converter::Candidate& katakana =
+        segment.meta_candidate(transliteration::FULL_KATAKANA);
+    if (katakana.key != segment.key() || katakana.value.empty() ||
+        !Util::IsScriptType(katakana.value, Util::KATAKANA)) {
+      return false;
+    }
+    const auto& first = segment.candidate(0);
+    if (first.key != segment.key() || first.value != segment.key() ||
+        first.effective_converted_segment_count() != 1) {
+      return false;
+    }
+    for (size_t i = 0; i < segment.candidates_size() && i < 3; ++i) {
+      const auto& candidate = segment.candidate(i);
+      if ((candidate.attributes & kProtected) ||
+          (candidate.value != segment.key() &&
+           candidate.value != katakana.value)) {
+        return false;
+      }
+    }
+    reading += segment.key();
+    katakana_value += katakana.value;
+    length += Util::CharsLen(segment.key());
+  }
+  if (length + 1 < minimum) return false;
+  if (length < minimum &&
+      (request.incognito_mode() ||
+       request.context().input_field_type() != commands::Context::NORMAL ||
+       !FollowsKatakana(request.context().preceding_text()))) {
+    return false;
+  }
+  Segment* first = segments->mutable_conversion_segment(0);
+  for (size_t i = 0; i < first->candidates_size(); ++i) {
+    const auto& candidate = first->candidate(i);
+    if (candidate.value != katakana_value) continue;
+    if (i <= 1 || (candidate.attributes & kProtected)) return false;
+    first->move_candidate(i, 1);
+    return true;
+  }
+  converter::Candidate joined =
+      first->meta_candidate(transliteration::FULL_KATAKANA);
+  joined.key = reading;
+  joined.content_key = reading;
+  joined.value = katakana_value;
+  joined.content_value = katakana_value;
+  joined.converted_segment_count = 2;
+  joined.attributes |= converter::Attribute::NO_LEARNING;
+  *first->insert_candidate(1) = std::move(joined);
   return true;
 }
 
@@ -276,10 +375,13 @@ T13nPromotionRewriter::~T13nPromotionRewriter() = default;
 bool T13nPromotionRewriter::Rewrite(const ConversionRequest& request,
                                     Segments* segments) const {
   if (!request.request().mixed_conversion()) {
-    // Never promote fragments of a multi-segment sentence or empty queries.
-    return segments->conversion_segments_size() == 1 &&
-           MaybePromoteDesktopKatakana(
-               request, segments->mutable_conversion_segment(0));
+    if (segments->conversion_segments_size() == 1) {
+      return MaybePromoteDesktopKatakana(
+          request, segments->mutable_conversion_segment(0));
+    }
+    // Two unknown fragments may be one split unknown word; anything
+    // longer is treated as a sentence and left alone.
+    return MaybePromoteDesktopKatakanaJoined(request, segments);
   }
   bool modified = false;
   for (Segment& segment : segments->conversion_segments()) {

@@ -14,8 +14,64 @@
 
 namespace mozc::experimental {
 
+// How to place a learned pair next to candidates that already exist.
+// Only a variant that is already present is treated as a duplicate; its
+// partner is still inserted, adjacent to the existing one. When both
+// variants already exist but are separated, the later one is moved next
+// to the earlier one instead of inserting copies.
+struct PairInsertionPlan {
+  // Pair indices (0 and/or 1) that are missing and must be inserted, in
+  // order, starting at insert_at.
+  std::vector<int> missing;
+  int insert_at = 0;
+  // When both variants exist but are not adjacent: move the candidate at
+  // move_from to move_to. -1 when no move is needed.
+  int move_from = -1;
+  int move_to = -1;
+};
+
+template <typename T>
+struct PairValueIdentity {
+  using type = T;
+};
+
+template <typename T>
+PairInsertionPlan PlanPairInsertion(
+    const std::vector<T>& existing,
+    const typename PairValueIdentity<T>::type& first,
+    const typename PairValueIdentity<T>::type& second) {
+  int index[2] = {-1, -1};
+  for (int i = 0; i < static_cast<int>(existing.size()); ++i) {
+    if (index[0] < 0 && existing[i] == first) index[0] = i;
+    if (index[1] < 0 && existing[i] == second) index[1] = i;
+  }
+  PairInsertionPlan plan;
+  if (index[0] >= 0 && index[1] >= 0) {
+    const int earlier = std::min(index[0], index[1]);
+    const int later = std::max(index[0], index[1]);
+    if (later > earlier + 1) {
+      plan.move_from = later;
+      plan.move_to = earlier + 1;
+    }
+    return plan;
+  }
+  if (index[0] >= 0 || index[1] >= 0) {
+    const int present = index[0] >= 0 ? 0 : 1;
+    plan.missing = {1 - present};
+    plan.insert_at = index[present] + 1;
+    return plan;
+  }
+  plan.missing = {0, 1};
+  // Keep the converter's top candidate first.
+  plan.insert_at = existing.empty() ? 0 : 1;
+  return plan;
+}
+
 // Session-local policy. The caller supplies normalized, confirmed segment
-// boundaries, never inferred splits or uncommitted preedit text.
+// boundaries, never inferred splits or uncommitted preedit text. A joined
+// (single-segment) commit is only matched against boundaries that were
+// already observed, or against a boundary the caller validated with the
+// dictionary; see CommitJoined.
 class CompoundHistory {
  public:
   struct Boundary {
@@ -26,6 +82,10 @@ class CompoundHistory {
     bool operator<(const Boundary& rhs) const {
       return std::tie(stem_reading, stem, ending_reading) <
              std::tie(rhs.stem_reading, rhs.stem, rhs.ending_reading);
+    }
+    bool operator==(const Boundary& rhs) const {
+      return stem_reading == rhs.stem_reading && stem == rhs.stem &&
+             ending_reading == rhs.ending_reading;
     }
   };
 
@@ -43,14 +103,34 @@ class CompoundHistory {
       return false;
     }
     auto it = groups_.find(key);
-    if (it == groups_.end() && groups_.size() >= limit_) return false;
+    std::optional<std::pair<Boundary, std::vector<Variant>>> evicted;
+    if (it == groups_.end() && groups_.size() >= limit_) {
+      // A full store must not block every new pair forever: evict a
+      // singleton with the fewest observations; preserve every formed
+      // pair. The tie break is deterministic (map order).
+      auto victim = groups_.end();
+      for (auto candidate = groups_.begin(); candidate != groups_.end();
+           ++candidate) {
+        if (candidate->second.size() == 1 &&
+            (victim == groups_.end() ||
+             candidate->second.front().count < victim->second.front().count)) {
+          victim = candidate;
+        }
+      }
+      if (victim == groups_.end()) return false;
+      evicted = *victim;
+      groups_.erase(victim);
+    }
     auto& variants = groups_[key];
     auto found = std::find_if(variants.begin(), variants.end(),
                               [ending](const Variant& v) {
                                 return v.text == ending;
                               });
-    if (found == variants.end() && variants.size() == 2) return false;
-    undo_ = UndoRecord{id, key, variants};
+    if (found == variants.end() && variants.size() == 2) {
+      if (evicted) groups_.insert(*evicted);
+      return false;
+    }
+    undo_ = UndoRecord{id, key, variants, evicted};
     if (found == variants.end()) {
       variants.push_back({std::u32string(ending), 1});
     } else if (found->count < 1000000) {
@@ -60,6 +140,73 @@ class CompoundHistory {
       std::swap(variants[0], variants[1]);
     }
     return true;
+  }
+
+  // Learn from a joined (single-segment) commit such as 自由化, which the
+  // converter often produces as one segment instead of 自由+化. The split
+  // is never guessed here: the commit only counts when its stem and
+  // reading match a boundary that was already observed, so confirming
+  // 自由か as two segments and then 自由化 as one segment completes the
+  // pair, and repeating the joined form updates its frequency. Returns
+  // false (without learning) when no stored boundary matches or the
+  // match is ambiguous; the caller may then try a dictionary-validated
+  // boundary and call Commit directly.
+  bool CommitJoined(std::u32string_view reading, std::u32string_view value,
+                    std::uint64_t id, Mode mode,
+                    bool* observed_boundary = nullptr,
+                    bool existing_variant_only = false) {
+    undo_.reset();
+    if (observed_boundary) *observed_boundary = false;
+    if (mode != Mode::kLearn || id == 0 || groups_.empty() ||
+        reading.size() > 16 || value.size() < 3 || value.size() > 18 ||
+        !Reading(reading)) {
+      return false;
+    }
+    std::optional<std::pair<Boundary, std::u32string>> match;
+    for (std::size_t ending_size = 1; ending_size <= 2; ++ending_size) {
+      if (value.size() <= ending_size + 1) continue;
+      const auto stem = value.substr(0, value.size() - ending_size);
+      const auto ending = value.substr(stem.size());
+      if (!Kanji(stem)) continue;
+      for (std::size_t i = 1; i < reading.size(); ++i) {
+        const auto it = groups_.find({std::u32string(reading.substr(0, i)),
+                                      std::u32string(stem),
+                                      std::u32string(reading.substr(i))});
+        if (it == groups_.end()) continue;
+        const auto& key = it->first;
+        if (!Kanji(ending) && ending != key.ending_reading) continue;
+        if (observed_boundary) *observed_boundary = true;
+        if (match && !(match->first == key)) return false;  // Ambiguous.
+        match = {key, std::u32string(ending)};
+      }
+    }
+    if (!match) return false;
+    // A synthetic NO_LEARNING candidate can confirm an already active
+    // pair, never introduce or resurrect an unobserved variant.
+    if (existing_variant_only) {
+      const auto& variants = groups_.find(match->first)->second;
+      if (variants.size() != 2 ||
+          std::none_of(variants.begin(), variants.end(), [&](const Variant& v) {
+            return v.text == match->second;
+          })) {
+        return false;
+      }
+    }
+    return Commit(match->first, match->second, id, mode, true);
+  }
+
+  // Validators for callers that derive a boundary from the dictionary.
+  static bool IsKanjiText(std::u32string_view s) {
+    return !s.empty() && Kanji(s);
+  }
+  static bool IsReadingText(std::u32string_view s) { return Reading(s); }
+  static std::optional<Boundary> MakeBoundary(std::u32string stem_reading,
+                                              std::u32string stem,
+                                              std::u32string ending_reading) {
+    Boundary key{std::move(stem_reading), std::move(stem),
+                 std::move(ending_reading)};
+    if (!Valid(key)) return std::nullopt;
+    return key;
   }
 
   std::vector<std::u32string> Lookup(const Boundary& key, Mode mode) const {
@@ -102,6 +249,43 @@ class CompoundHistory {
     return answer;
   }
 
+  // A commit that this history did not learn from still ends the window
+  // in which the previous commit can be undone.
+  void InvalidateUndo() { undo_.reset(); }
+
+  // Forget one observed surface form (e.g. the user deleted the candidate
+  // from history). Removing one side deactivates the pair; the other side
+  // stays recorded but is never offered alone.
+  bool EraseVariant(std::u32string_view reading, std::u32string_view value) {
+    bool erased = false;
+    for (auto it = groups_.begin(); it != groups_.end();) {
+      const Boundary& key = it->first;
+      if (key.stem_reading + key.ending_reading != reading ||
+          value.substr(0, key.stem.size()) != key.stem) {
+        ++it;
+        continue;
+      }
+      const std::u32string_view ending = value.substr(key.stem.size());
+      auto& variants = it->second;
+      const auto found = std::find_if(
+          variants.begin(), variants.end(),
+          [ending](const Variant& v) { return v.text == ending; });
+      if (found == variants.end()) {
+        ++it;
+        continue;
+      }
+      variants.erase(found);
+      erased = true;
+      if (variants.empty()) {
+        it = groups_.erase(it);
+      } else {
+        ++it;
+      }
+    }
+    if (erased) undo_.reset();
+    return erased;
+  }
+
   bool Revert(std::uint64_t id) {
     if (!undo_ || undo_->id != id) return false;
     if (undo_->previous.empty()) {
@@ -109,6 +293,7 @@ class CompoundHistory {
     } else {
       groups_[undo_->key] = std::move(undo_->previous);
     }
+    if (undo_->evicted) groups_.insert(std::move(*undo_->evicted));
     undo_.reset();
     return true;
   }
@@ -218,6 +403,8 @@ class CompoundHistory {
     std::uint64_t id;
     Boundary key;
     std::vector<Variant> previous;
+    // A singleton group evicted to make room for this commit, if any.
+    std::optional<std::pair<Boundary, std::vector<Variant>>> evicted;
   };
   std::size_t limit_;
   std::map<Boundary, std::vector<Variant>> groups_;

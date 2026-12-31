@@ -15,24 +15,38 @@ inline constexpr int kReject = 1000;
 inline constexpr std::size_t kMaxKeys = 40;
 
 inline bool Adjacent(char a, char b) {
-  constexpr std::string_view rows[] = {"qwertyuiop", "asdfghjkl", "zxcvbnm"};
-  constexpr int offsets[] = {0, 1, 3};  // quarter-key units
-  int x = 0, y = 0, found = 0;
-  for (int row = 0; row < 3; ++row) {
-    const auto i = rows[row].find(a);
-    const auto j = rows[row].find(b);
-    if (i != std::string_view::npos) {
-      x += static_cast<int>(i) * 4 + offsets[row];
-      y += row;
-      ++found;
-    }
-    if (j != std::string_view::npos) {
-      x -= static_cast<int>(j) * 4 + offsets[row];
-      y -= row;
-      ++found;
-    }
-  }
-  return found == 2 && a != b && x >= -4 && x <= 4 && y >= -1 && y <= 1;
+  // Precomputed QWERTY adjacency (quarter-key offsets per row), so the
+  // edit-distance inner loop does not rescan the keyboard rows.
+  static constexpr bool kAdjacent[26][26] = {
+      {false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, true , false, true , false, false, false, true , false, false, true },  // a
+      {false, false, false, false, false, false, true , true , false, false, false, false, false, true , false, false, false, false, false, false, false, true , false, false, false, false},  // b
+      {false, false, false, true , false, true , false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, true , false, true , false, false},  // c
+      {false, false, true , false, true , true , false, false, false, false, false, false, false, false, false, false, false, true , true , false, false, false, false, true , false, false},  // d
+      {false, false, false, true , false, false, false, false, false, false, false, false, false, false, false, false, false, true , true , false, false, false, true , false, false, false},  // e
+      {false, false, true , true , false, false, true , false, false, false, false, false, false, false, false, false, false, true , false, true , false, true , false, false, false, false},  // f
+      {false, true , false, false, false, true , false, true , false, false, false, false, false, false, false, false, false, false, false, true , false, true , false, false, true , false},  // g
+      {false, true , false, false, false, false, true , false, false, true , false, false, false, true , false, false, false, false, false, false, true , false, false, false, true , false},  // h
+      {false, false, false, false, false, false, false, false, false, true , true , false, false, false, true , false, false, false, false, false, true , false, false, false, false, false},  // i
+      {false, false, false, false, false, false, false, true , true , false, true , false, true , true , false, false, false, false, false, false, true , false, false, false, false, false},  // j
+      {false, false, false, false, false, false, false, false, true , true , false, true , true , false, true , false, false, false, false, false, false, false, false, false, false, false},  // k
+      {false, false, false, false, false, false, false, false, false, false, true , false, false, false, true , true , false, false, false, false, false, false, false, false, false, false},  // l
+      {false, false, false, false, false, false, false, false, false, true , true , false, false, true , false, false, false, false, false, false, false, false, false, false, false, false},  // m
+      {false, true , false, false, false, false, false, true , false, true , false, false, true , false, false, false, false, false, false, false, false, false, false, false, false, false},  // n
+      {false, false, false, false, false, false, false, false, true , false, true , true , false, false, false, true , false, false, false, false, false, false, false, false, false, false},  // o
+      {false, false, false, false, false, false, false, false, false, false, false, true , false, false, true , false, false, false, false, false, false, false, false, false, false, false},  // p
+      {true , false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, true , false, false, false},  // q
+      {false, false, false, true , true , true , false, false, false, false, false, false, false, false, false, false, false, false, false, true , false, false, false, false, false, false},  // r
+      {true , false, false, true , true , false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, true , true , false, true },  // s
+      {false, false, false, false, false, true , true , false, false, false, false, false, false, false, false, false, false, true , false, false, false, false, false, false, true , false},  // t
+      {false, false, false, false, false, false, false, true , true , true , false, false, false, false, false, false, false, false, false, false, false, false, false, false, true , false},  // u
+      {false, true , true , false, false, true , true , false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false},  // v
+      {true , false, false, false, true , false, false, false, false, false, false, false, false, false, false, false, true , false, true , false, false, false, false, false, false, false},  // w
+      {false, false, true , true , false, false, false, false, false, false, false, false, false, false, false, false, false, false, true , false, false, false, false, false, false, true },  // x
+      {false, false, false, false, false, false, true , true , false, false, false, false, false, false, false, false, false, false, false, true , true , false, false, false, false, false},  // y
+      {true , false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, true , false, false, false, false, true , false, false},  // z
+  };
+  if (a < 'a' || a > 'z' || b < 'a' || b > 'z') return false;
+  return kAdjacent[a - 'a'][b - 'a'];
 }
 
 inline int TypoScore(std::string_view input, std::string_view spelling) {

@@ -104,5 +104,174 @@ int main() {
         "pending stays inactive");
   restarted.Commit(key, U"か", 120, learn, true);
   check(restarted.Lookup(key, read).size() == 2, "cross-session activation");
+  check(!restarted.EraseVariant(U"じゆうか", U"事由化"), "erase other stem");
+  check(!restarted.EraseVariant(U"じゆうが", U"自由化"), "erase other reading");
+  check(restarted.EraseVariant(U"じゆうか", U"自由か"), "erase one side");
+  check(restarted.Lookup(key, read).empty(), "pair deactivated by erase");
+  check(restarted.Alternate(U"じゆうか", U"自由化", read).empty(),
+        "no alternate after erase");
+  check(!restarted.Revert(120), "erase clears undo");
+  restarted.Commit(key, U"か", 121, learn, true);
+  check(restarted.Lookup(key, read).size() == 2, "relearn after erase");
+  restarted.InvalidateUndo();
+  check(!restarted.Revert(121), "intervening commit ends undo window");
+  check(restarted.Lookup(key, read).size() == 2, "invalidate keeps pair");
+
+  // Pair insertion plan: an existing variant must not block its partner.
+  {
+    using mozc::experimental::PlanPairInsertion;
+    using Values = std::vector<std::u32string>;
+    const auto none = PlanPairInsertion(Values{U"自由", U"事由"}, U"自由化",
+                                        U"自由か");
+    check(none.missing == std::vector<int>({0, 1}) && none.insert_at == 1,
+          "plan neither present");
+    const auto first_only = PlanPairInsertion(
+        Values{U"自由", U"事由", U"自由化", U"自由科"}, U"自由化", U"自由か");
+    check(first_only.missing == std::vector<int>({1}) &&
+              first_only.insert_at == 3,
+          "plan partner after existing first");
+    const auto second_only = PlanPairInsertion(
+        Values{U"自由か", U"自由"}, U"自由化", U"自由か");
+    check(second_only.missing == std::vector<int>({0}) &&
+              second_only.insert_at == 1,
+          "plan partner after existing second at top");
+    const auto adjacent = PlanPairInsertion(
+        Values{U"自由", U"自由か", U"自由化"}, U"自由化", U"自由か");
+    check(adjacent.missing.empty() && adjacent.move_from == -1,
+          "plan both adjacent");
+    const auto separated = PlanPairInsertion(
+        Values{U"自由", U"自由化", U"事由", U"自由か"}, U"自由化", U"自由か");
+    check(separated.missing.empty() && separated.move_from == 3 &&
+              separated.move_to == 2,
+          "plan both separated moves later next to earlier");
+    const auto empty = PlanPairInsertion(Values{}, U"自由化", U"自由か");
+    check(empty.missing.size() == 2 && empty.insert_at == 0, "plan empty");
+  }
+
+  // Joined (single-segment) commits: 自由か confirmed as two segments,
+  // then 自由化 confirmed as one joined segment completes the pair.
+  {
+    History joined;
+    check(!joined.CommitJoined(U"じゆうか", U"自由化", 1, learn),
+          "joined without observed boundary does not guess a split");
+    check(joined.Commit(key, U"か", 2, learn, true), "split kana first");
+    check(joined.Lookup(key, read).empty(), "still one variant");
+    check(joined.CommitJoined(U"じゆうか", U"自由化", 3, learn),
+          "joined kanji completes pair");
+    check(joined.Lookup(key, read) ==
+              std::vector<std::u32string>{U"自由か", U"自由化"},
+          "pair order by frequency after joined commit");
+    // Repeating the joined form updates frequency and can reorder.
+    check(joined.CommitJoined(U"じゆうか", U"自由化", 4, learn),
+          "joined repeat");
+    check(joined.Lookup(key, read).front() == U"自由化",
+          "joined repeat updates frequency");
+    check(joined.Revert(4) &&
+              joined.Lookup(key, read).front() == U"自由か",
+          "undo joined repeat restores order");
+    check(!joined.CommitJoined(U"じゆうか", U"自由化", 5, read),
+          "joined read-only does not learn");
+    check(!joined.CommitJoined(U"じゆうか", U"自由科", 6, learn),
+          "joined third variant rejected");
+    check(!joined.CommitJoined(U"じゆうが", U"自由化", 7, learn),
+          "joined other reading rejected");
+    check(!joined.CommitJoined(U"じゆうか", U"事由化", 8, learn),
+          "joined other stem rejected");
+    check(!joined.CommitJoined(U"きょうのてんき", U"今日の天気", 9, learn),
+          "joined sentence rejected");
+    // Ambiguous stored boundaries: do not learn from a joined commit.
+    History ambiguous_joined;
+    ambiguous_joined.Commit(key, U"か", 1, learn, true);
+    ambiguous_joined.Commit(split, U"うか", 2, learn, true);
+    bool observed = false;
+    check(!ambiguous_joined.CommitJoined(U"じゆうか", U"自由化", 3, learn,
+                                         &observed) && observed,
+          "joined ambiguous boundary rejected without dictionary fallback");
+    History synthetic;
+    synthetic.Commit(key, U"か", 1, learn, true);
+    check(!synthetic.CommitJoined(U"じゆうか", U"自由化", 2, learn,
+                                   &observed, true) && observed,
+          "synthetic variant cannot complete pair");
+    synthetic.Commit(key, U"化", 3, learn, true);
+    check(synthetic.CommitJoined(U"じゆうか", U"自由化", 4, learn,
+                                  &observed, true),
+          "synthetic active variant can update frequency");
+    check(ambiguous_joined.Lookup(key, read).empty() &&
+              ambiguous_joined.Lookup(split, read).empty(),
+          "ambiguous joined commit learned nothing");
+  }
+
+  // Capacity: a store full of once-seen singletons evicts one instead of
+  // blocking new pairs; undo restores the evicted group.
+  {
+    History full(2);
+    const History::Boundary a{U"じゆう", U"自由", U"か"};
+    const History::Boundary b{U"こうりつ", U"効率", U"か"};
+    const History::Boundary c{U"じどう", U"自動", U"か"};
+    full.Commit(a, U"化", 1, learn, true);
+    full.Commit(b, U"化", 2, learn, true);
+    check(full.Commit(c, U"化", 3, learn, true),
+          "full store evicts once-seen singleton");
+    check(full.Commit(c, U"か", 4, learn, true) &&
+              full.Lookup(c, read).size() == 2,
+          "new pair forms after eviction");
+    History undo_eviction(1);
+    undo_eviction.Commit(a, U"化", 1, learn, true);
+    check(undo_eviction.Commit(b, U"化", 2, learn, true), "evict for undo");
+    check(undo_eviction.Revert(2), "undo evicting commit");
+    check(undo_eviction.Commit(a, U"か", 3, learn, true) &&
+              undo_eviction.Lookup(a, read).size() == 2,
+          "evicted group restored by undo");
+    // Repeated singletons can be evicted if the store has no
+    // less-frequent singleton; formed pairs still cannot be evicted.
+    History kept(1);
+    kept.Commit(a, U"化", 1, learn, true);
+    kept.Commit(a, U"化", 2, learn, true);
+    check(kept.Commit(b, U"化", 3, learn, true),
+          "repeated singleton cannot block a new pair forever");
+    check(kept.Revert(3) && kept.Commit(a, U"か", 4, learn, true),
+          "undo restores repeated singleton");
+    check(!kept.Commit(b, U"化", 5, learn, true),
+          "formed pair is not evicted");
+  }
+
+  // Restart: frequency order and pending singletons survive a snapshot;
+  // undo does not. Corrupt snapshots are rejected without side effects.
+  {
+    History before;
+    before.Commit(key, U"か", 1, learn, true);
+    before.Commit(key, U"化", 2, learn, true);
+    before.Commit(key, U"化", 3, learn, true);
+    before.Commit(other, U"か", 4, learn, true);
+    const auto snapshot = before.Serialize();
+    History after;
+    check(after.Restore(snapshot), "restart restore");
+    check(after.Lookup(key, read) ==
+              std::vector<std::u32string>{U"自由化", U"自由か"},
+          "restart keeps frequency order");
+    check(after.Lookup(other, read).empty(),
+          "restart keeps pending singleton inactive");
+    check(!after.Revert(4), "restart has no undo");
+    check(after.Commit(other, U"化", 5, learn, true) &&
+              after.Lookup(other, read).size() == 2,
+          "pending singleton pairs after restart");
+    // Flip bytes at several positions: either rejected, or (for count
+    // bytes) still a structurally valid snapshot; never a crash and a
+    // failed restore leaves the current state untouched.
+    for (std::size_t i = 4; i < snapshot.size(); i += 7) {
+      std::string mutated = snapshot;
+      mutated[i] = static_cast<char>(mutated[i] ^ 0x5a);
+      History probe;
+      probe.Commit(third, U"誌", 1, learn, true);
+      probe.Commit(third, U"し", 2, learn, true);
+      const auto probe_before = probe.Serialize();
+      if (!probe.Restore(mutated)) {
+        check(probe.Serialize() == probe_before,
+              "failed restore is non-destructive");
+      }
+    }
+    check(!after.Restore(std::string(1024, '\0')), "zero snapshot rejected");
+    check(!after.Restore("MCH1"), "header-only snapshot rejected");
+  }
   return errors != 0;
 }
